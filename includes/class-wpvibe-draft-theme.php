@@ -151,11 +151,15 @@ class WPVibe_Draft_Theme {
 			return new WP_Error( 'no_draft', __( 'No draft theme to preview.', 'vibe-ai' ), array( 'status' => 400 ) );
 		}
 
-		// Generate or reuse a preview token.
-		$token = get_option( 'wpvibe_preview_token' );
-		if ( ! $token ) {
+		// Reuse the existing token if it's still within its 24h TTL, otherwise
+		// issue a fresh one. Keeps already-shared preview URLs stable until
+		// they actually expire, while capping how long any leaked URL works.
+		$token  = get_option( 'wpvibe_preview_token' );
+		$issued = (int) get_option( 'wpvibe_preview_token_issued', 0 );
+		if ( ! $token || ! $issued || ( time() - $issued ) > DAY_IN_SECONDS ) {
 			$token = wp_generate_password( 32, false );
 			update_option( 'wpvibe_preview_token', $token );
+			update_option( 'wpvibe_preview_token_issued', time() );
 		}
 
 		$url = add_query_arg( 'wpvibe_preview', $token, home_url( '/' ) );
@@ -185,6 +189,7 @@ class WPVibe_Draft_Theme {
 		delete_option( 'wpvibe_draft_theme' );
 		delete_option( 'wpvibe_draft_source' );
 		delete_option( 'wpvibe_preview_token' );
+		delete_option( 'wpvibe_preview_token_issued' );
 
 		WPVibe_Change_Tracker::mark( array(
 			'summary'      => 'Draft theme deleted',

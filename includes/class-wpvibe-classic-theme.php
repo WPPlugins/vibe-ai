@@ -86,6 +86,7 @@ class WPVibe_Classic_Theme {
 		// Generate a preview token so live reload can redirect to the preview immediately.
 		$token = wp_generate_password( 32, false );
 		update_option( 'wpvibe_preview_token', $token );
+		update_option( 'wpvibe_preview_token_issued', time() );
 		$preview_url = add_query_arg( 'wpvibe_preview', $token, home_url( '/' ) );
 
 		WPVibe_Change_Tracker::mark( array(

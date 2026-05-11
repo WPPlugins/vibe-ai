@@ -4,7 +4,7 @@ Tags: mcp, mcp-server, claude, chatgpt, ai-assistant
 Requires at least: 6.0
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 1.2.1
+Stable tag: 1.2.2
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -177,6 +177,16 @@ Vibe AI has multiple safety layers: draft theme isolation for file editing, file
 No. Vibe AI lets you manage your WordPress site entirely through conversation with your AI assistant. No coding required for content management. Theme editing is also conversational, your AI writes the code for your WordPress theme.
 
 == Changelog ==
+
+= 1.2.2 =
+* Security: SSRF hardening on /upload-media — validate every resolved A and AAAA record against private, loopback, link-local, and reserved ranges; re-validate redirect hops
+* Security: Server-side user scoping on /last-change so a lower-privilege user can't read change summaries from an admin session
+* Security: Require edit_theme_options or edit_posts in addition to the x_wpvibe header before bumping the admin "Connected" indicator
+* Security: 24-hour TTL on the draft theme preview token so a leaked URL can't be used indefinitely
+* Security: Remove SVG from the file-write allowlist (SVG can embed script and isn't needed for classic-theme scaffolding)
+* Fix: Resolve an undefined variable when building the "View Trash" admin URL in the change tracker
+* Maintenance: Uninstall now clears wpvibe_last_active, wpvibe_preview_token_issued, the activation-redirect transient, and any leftover *-wpvibe-draft / *-wpvibe-backup theme directories on disk
+* Thanks to Rob Weaver for the responsible disclosure
 
 = 1.2.1 =
 * Compliance: Migrate inline styles and scripts to wp_enqueue_style / wp_enqueue_script

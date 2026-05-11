@@ -47,9 +47,14 @@ class WPVibe_Preview {
 		}
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Preview token verified via hash_equals, not nonce.
-		$input = sanitize_text_field( wp_unslash( $_GET['wpvibe_preview'] ) );
-		$token = get_option( 'wpvibe_preview_token' );
+		$input  = sanitize_text_field( wp_unslash( $_GET['wpvibe_preview'] ) );
+		$token  = get_option( 'wpvibe_preview_token' );
+		$issued = (int) get_option( 'wpvibe_preview_token_issued', 0 );
 		if ( ! $token || ! hash_equals( $token, $input ) ) {
+			return false;
+		}
+		// Tokens expire 24h after issue. Anyone who learns the URL can't use it forever.
+		if ( $issued > 0 && ( time() - $issued ) > DAY_IN_SECONDS ) {
 			return false;
 		}
 

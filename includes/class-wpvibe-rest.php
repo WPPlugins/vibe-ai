@@ -24,6 +24,76 @@ class WPVibe_REST {
 		return is_string( $value ) ? $value : '';
 	}
 
+	/**
+	 * Validate that a URL is safe to fetch from a public server context.
+	 *
+	 * Rejects non-HTTP(S) schemes and hosts that resolve (IPv4 or IPv6) to any
+	 * private/loopback/link-local/reserved range. Mitigates SSRF to cloud
+	 * metadata endpoints (169.254.169.254, fd00::/8), loopback, RFC1918, etc.
+	 * Pair with the http_request_redirection_url filter to also catch
+	 * 302-to-internal-address.
+	 *
+	 * @param string $url URL to validate.
+	 * @return true|WP_Error
+	 */
+	public static function validate_public_http_url( $url ) {
+		$parts = wp_parse_url( $url );
+		if ( empty( $parts['scheme'] ) || ! in_array( strtolower( $parts['scheme'] ), array( 'http', 'https' ), true ) ) {
+			return new WP_Error( 'blocked_url', __( 'Only http(s) URLs are allowed.', 'vibe-ai' ), array( 'status' => 403 ) );
+		}
+		if ( empty( $parts['host'] ) ) {
+			return new WP_Error( 'blocked_url', __( 'URL host is missing.', 'vibe-ai' ), array( 'status' => 403 ) );
+		}
+
+		$host = $parts['host'];
+
+		// If the host is already an IP literal, validate it directly.
+		if ( filter_var( $host, FILTER_VALIDATE_IP ) ) {
+			if ( ! self::ip_is_public( $host ) ) {
+				return new WP_Error( 'blocked_url', __( 'URL resolves to a non-public address.', 'vibe-ai' ), array( 'status' => 403 ) );
+			}
+			return true;
+		}
+
+		// Resolve every A + AAAA record; reject if *any* is non-public.
+		$records = @dns_get_record( $host, DNS_A + DNS_AAAA );
+		if ( empty( $records ) ) {
+			// Fall back to IPv4 only. If that still fails, block.
+			$v4 = @gethostbynamel( $host );
+			if ( empty( $v4 ) ) {
+				return new WP_Error( 'blocked_url', __( 'URL host could not be resolved.', 'vibe-ai' ), array( 'status' => 403 ) );
+			}
+			foreach ( $v4 as $ip ) {
+				if ( ! self::ip_is_public( $ip ) ) {
+					return new WP_Error( 'blocked_url', __( 'URL resolves to a non-public address.', 'vibe-ai' ), array( 'status' => 403 ) );
+				}
+			}
+			return true;
+		}
+
+		foreach ( $records as $record ) {
+			$ip = '';
+			if ( isset( $record['ip'] ) ) {
+				$ip = $record['ip'];
+			} elseif ( isset( $record['ipv6'] ) ) {
+				$ip = $record['ipv6'];
+			}
+			if ( $ip && ! self::ip_is_public( $ip ) ) {
+				return new WP_Error( 'blocked_url', __( 'URL resolves to a non-public address.', 'vibe-ai' ), array( 'status' => 403 ) );
+			}
+		}
+
+		return true;
+	}
+
+	private static function ip_is_public( $ip ) {
+		return (bool) filter_var(
+			$ip,
+			FILTER_VALIDATE_IP,
+			FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE
+		);
+	}
+
 	private function __construct() {
 		add_action( 'rest_api_init', array( $this, 'register_routes' ) );
 		add_filter( 'rest_post_dispatch', array( $this, 'track_rest_changes' ), 10, 3 );
@@ -597,13 +667,11 @@ class WPVibe_REST {
 			return new WP_Error( 'invalid_url', __( 'Image URL is required.', 'vibe-ai' ), array( 'status' => 400 ) );
 		}
 
-		// Block requests to private/reserved IP ranges (SSRF protection).
-		$parsed_host = wp_parse_url( $url, PHP_URL_HOST );
-		if ( $parsed_host ) {
-			$ip = gethostbyname( $parsed_host );
-			if ( $ip && ! filter_var( $ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE ) ) {
-				return new WP_Error( 'blocked_url', __( 'Cannot download from private or reserved IP ranges.', 'vibe-ai' ), array( 'status' => 403 ) );
-			}
+		// SSRF: validate scheme, host, and all resolved addresses (IPv4 + IPv6)
+		// against private/loopback/link-local/reserved ranges.
+		$safety = self::validate_public_http_url( $url );
+		if ( is_wp_error( $safety ) ) {
+			return $safety;
 		}
 
 		// Load required WordPress media functions.
@@ -611,8 +679,20 @@ class WPVibe_REST {
 		require_once ABSPATH . 'wp-admin/includes/file.php';
 		require_once ABSPATH . 'wp-admin/includes/image.php';
 
+		// Re-validate every redirect hop — a public URL can 302 to 169.254.169.254.
+		$redirect_guard = function ( $redirect_url ) {
+			$check = WPVibe_REST::validate_public_http_url( $redirect_url );
+			if ( is_wp_error( $check ) ) {
+				return 0;
+			}
+			return $redirect_url;
+		};
+		add_filter( 'http_request_redirection_url', $redirect_guard, 10, 1 );
+
 		// Download the image to a temp file.
 		$tmp = download_url( $url, 30 );
+
+		remove_filter( 'http_request_redirection_url', $redirect_guard, 10 );
 		if ( is_wp_error( $tmp ) ) {
 			return new WP_Error(
 				'download_failed',
@@ -748,7 +828,13 @@ class WPVibe_REST {
 	 */
 	public function track_rest_changes( $response, $server, $request ) {
 		// Record last WPVibe activity for the admin "Connected" indicator.
-		if ( $request->get_header( 'x_wpvibe' ) === '1' && $response->get_status() < 400 ) {
+		// Gate on a capability that only trusted site roles carry so a lower-
+		// privilege user can't flip the badge to "Connected" by spoofing the header.
+		if (
+			$request->get_header( 'x_wpvibe' ) === '1'
+			&& $response->get_status() < 400
+			&& ( current_user_can( 'edit_theme_options' ) || current_user_can( 'edit_posts' ) )
+		) {
 			$last = (int) get_option( 'wpvibe_last_active', 0 );
 			if ( time() - $last > 3600 ) {
 				update_option( 'wpvibe_last_active', time(), false );
@@ -836,7 +922,7 @@ class WPVibe_REST {
 				$edit_link   = admin_url( "post.php?post={$post_id}&action=edit" );
 
 				if ( 'trash' === $post_status ) {
-					$admin_url = admin_url( "edit.php?post_status=trash&post_type={$post_type}" );
+					$admin_url = admin_url( 'edit.php?post_status=trash&post_type=' . rawurlencode( $matched_pt->name ) );
 					$label     = 'View Trash';
 				} elseif ( 'publish' === $post_status ) {
 					$url       = get_permalink( $post_id );

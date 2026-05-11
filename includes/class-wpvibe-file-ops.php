@@ -21,7 +21,7 @@ defined( 'ABSPATH' ) || exit;
 class WPVibe_File_Ops {
 
 	/** Allowed file extensions for write/create operations. */
-	const ALLOWED_EXTENSIONS = array( 'php', 'css', 'js', 'json', 'html', 'txt', 'svg' );
+	const ALLOWED_EXTENSIONS = array( 'php', 'css', 'js', 'json', 'html', 'txt' );
 
 	/**
 	 * Get the draft theme directory path.
