@@ -47,7 +47,9 @@ class WPVibe_Draft_Theme {
 		if ( $fs && $fs->exists( $style_path ) ) {
 			$style = $fs->get_contents( $style_path );
 			if ( false !== $style ) {
-				$style = preg_replace( '/^Theme Name:\s*.+$/m', 'Theme Name: ' . wp_get_theme( $active_slug )->get( 'Name' ) . ' (WPVibe Draft)', $style );
+				// Strip any pre-existing " (WPVibe Draft)" suffix so it doesn't accumulate across cycles.
+				$source_name = preg_replace( '/(\s*\(WPVibe Draft\))+$/', '', wp_get_theme( $active_slug )->get( 'Name' ) );
+				$style = preg_replace( '/^Theme Name:\s*.+$/m', 'Theme Name: ' . $source_name . ' (WPVibe Draft)', $style );
 				$fs->put_contents( $style_path, $style, FS_CHMOD_FILE );
 			}
 		}
@@ -91,6 +93,9 @@ class WPVibe_Draft_Theme {
 			return new WP_Error( 'draft_missing', __( 'Draft theme directory not found.', 'vibe-ai' ), array( 'status' => 404 ) );
 		}
 
+		// Capture the clean original name BEFORE the live dir is overwritten; strips any accumulated draft suffix.
+		$original_name = preg_replace( '/(\s*\(WPVibe Draft\))+$/', '', wp_get_theme( $source_slug )->get( 'Name' ) );
+
 		// Backup the current live theme.
 		if ( is_dir( $backup_dir ) ) {
 			$this->delete_directory( $backup_dir );
@@ -113,10 +118,13 @@ class WPVibe_Draft_Theme {
 		if ( $fs && $fs->exists( $style_path ) ) {
 			$style = $fs->get_contents( $style_path );
 			if ( false !== $style ) {
-				$style = preg_replace( '/^Theme Name:\s*.+$/m', 'Theme Name: ' . wp_get_theme( $source_slug )->get( 'Name' ), $style );
+				$style = preg_replace( '/^Theme Name:\s*.+$/m', 'Theme Name: ' . $original_name, $style );
 				$fs->put_contents( $style_path, $style, FS_CHMOD_FILE );
 			}
 		}
+
+		// Invalidate theme header cache so wp-admin shows the restored name immediately.
+		wp_clean_themes_cache();
 
 		// Ensure the original theme is active.
 		switch_theme( $source_slug );
