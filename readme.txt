@@ -4,7 +4,7 @@ Tags: mcp, mcp-server, claude, chatgpt, ai-assistant
 Requires at least: 6.0
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.5.2
+Stable tag: 1.6.0
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -15,6 +15,12 @@ MCP server for WordPress. Connect Claude, ChatGPT, Cursor & other AI assistants 
 Your WordPress site just became MCP-ready. [Vibe AI](https://wpvibe.ai/?utm_source=wprepo&utm_medium=link&utm_campaign=liteplugin) (also known as WPVibe) is the Model Context Protocol server for WordPress, connecting your self-hosted site to any AI assistant that speaks MCP: Claude, ChatGPT, Cursor, Windsurf, OpenCode, and more. No copy-pasting between tabs. No switching between your AI chat and wp-admin. Tell your AI what you want, and it happens on your live WordPress site.
 
 https://www.youtube.com/watch?v=AsasOvrSWgI
+
+= What People Are Saying =
+
+* "New WordPress Plugin Safely And Easily Connects AI To Your Website" (Search Engine Journal, July 2026)
+* "The easiest setup of any AI product for WordPress, period. It's so click-and-forget, and it absolutely smashes it for what you can do. It's just mind-blowing." (Jackson Whelan, WPTuts)
+* Thousands of WordPress sites connected and over a million WordPress operations performed since launch.
 
 = The Model Context Protocol Server for WordPress =
 
@@ -32,7 +38,7 @@ Connecting Claude to WordPress takes about 30 seconds. Install Vibe AI, open the
 
 Vibe AI is the ChatGPT WordPress plugin that actually connects the two systems instead of wrapping an API key. ChatGPT supports MCP servers directly in the web app and the desktop app, so once you add your Vibe AI MCP server URL, ChatGPT can read and write to your WordPress site through ordinary conversation.
 
-Ask ChatGPT to turn a Google Doc into a WordPress blog post, find and tag every customer who downloaded a specific resource, update your About page in your own writing voice, or bulk-publish a content calendar. ChatGPT handles the language and strategy, Vibe AI handles the WordPress REST API calls behind the scenes.
+Ask ChatGPT to turn a Google Doc into a WordPress blog post, find and tag every customer who downloaded a specific resource, update your About page in your own writing voice, or bulk-publish a content calendar. ChatGPT handles the language and strategy, Vibe AI handles the WordPress REST API calls behind the scenes. There is also an official WPVibe connector in the ChatGPT Apps directory, so you can add it to ChatGPT in a couple of clicks.
 
 = Connect Cursor, Windsurf, and Every MCP Client =
 
@@ -52,6 +58,12 @@ WordPress 6.9 introduced the Abilities API, a powerful way for plugins to declar
 
 This means AI-powered WordPress plugin management works automatically over MCP. If a plugin registers abilities (WPForms, SeedProd, and others are adopting this standard), your AI assistant can interact with it without any custom integration. The WordPress Abilities API and Vibe AI together make every compatible plugin MCP-ready.
 
+= WooCommerce, Elementor, and Your Other Plugins =
+
+Vibe AI works with the plugins already running your site. For WooCommerce, your AI can review the store, manage products, and bulk-edit prices, stock, and descriptions through conversation, so updating fifty product pages no longer means fifty trips through wp-admin.
+
+For Elementor, Vibe AI ships dedicated integration endpoints: your AI can discover installed widgets, create and update Elementor pages, and save Elementor Pro theme builder templates with display conditions. Built-in skills teach your AI the right approach for Gutenberg, Elementor, and SeedProd page building. Other plugins work through their own REST APIs or the WordPress Abilities API, and custom fields (including ACF fields, which are post meta under the hood) are read and written correctly, including on custom post types.
+
 = Safely Edit WordPress Theme Files =
 
 Vibe AI lets your MCP client browse and edit your WordPress theme files safely. Your AI can list files, search file contents, analyze code structure, and make edits through a draft theme workflow. The draft clones the active WordPress theme into a sandbox, makes changes there, and exposes a preview URL so you can see the results before going live. Your live WordPress site is never touched until you explicitly approve and publish.
@@ -60,7 +72,13 @@ Every file operation runs through WordPress capability checks, a path sandbox sc
 
 = WordPress WP-CLI Commands over MCP =
 
-Run WordPress administration commands through your MCP client. Activate plugins, switch themes, update options, flush caches, query the database, and more, all via native PHP dispatch with a security-first command allowlist. No shell access required, no dangerous commands exposed. Your AI gets a productive WordPress admin surface without the risks of raw command execution.
+Run WordPress administration commands through your MCP client. Activate plugins, switch themes, update options, flush caches, query the database, run serialized-data-aware search-replace with a dry run, and more, all via native PHP dispatch with a security-first command allowlist. Everything is emulated through PHP, so it works on shared hosting with no shell and no SSH. Your AI gets a productive WordPress admin surface without the risks of raw command execution.
+
+= Approvals You Can See, and an Audit Log =
+
+Vibe AI does not open your site to the world. There is no public endpoint sitting on your site for bots to hit; access runs through WordPress's own encrypted Application Passwords, revocable in one click. And when your AI asks for something destructive (deleting a user, mutating the database, uninstalling a plugin), Vibe AI pauses and shows an approval panel right in the chat: the exact operation, a dry-run preview of what will change, and Approve or Decline buttons. Nothing irreversible happens without you.
+
+Every sensitive action is also recorded in an append-only Approval Log in your WordPress admin, including the preview you saw and the result, so you always have a paper trail of what your AI did. Posts default to draft, deletes go to trash, and theme publishing keeps a backup of your previous files so you can roll back.
 
 = Smart MCP Notifications on Your WordPress Admin =
 
@@ -84,6 +102,11 @@ Whether you are a blogger managing content, a developer building WordPress theme
 
 * WordPress MCP server connection with one-click authorization and AES-256 encrypted credential storage
 * AI content management - create, update, and manage WordPress posts, pages, media, categories, and tags through AI conversation
+* WooCommerce management - review the store and bulk-edit products, prices, stock, and descriptions through conversation
+* Elementor integration - create and update Elementor pages and Elementor Pro theme builder templates via dedicated endpoints
+* Human-in-the-loop approvals - destructive operations pause for an in-chat approval panel with a dry-run preview
+* Approval Log - append-only audit trail in wp-admin of every destructive operation, its preview, and its result
+* Surgical content edits - targeted find-and-replace in posts, meta, and options without rewriting the whole value
 * Full WordPress REST API access exposed as MCP tools, including custom post types and plugin routes
 * WordPress Abilities API support - discover and execute plugin abilities on WordPress 6.9+ sites automatically
 * Connect Claude Desktop, Claude on the web, or Claude Code to WordPress via MCP
@@ -159,7 +182,17 @@ Both names refer to the same product. When writing about the WordPress plugin sp
 
 For detailed setup instructions, visit [wpvibe.ai/docs](https://wpvibe.ai/docs/?utm_source=wprepo&utm_medium=link&utm_campaign=liteplugin).
 
+== Screenshots ==
+
+1. Destructive operations pause for approval right in the chat, with a dry-run preview and Approve or Decline buttons. Nothing irreversible happens without you.
+2. The Vibe AI admin screen: install the plugin, copy the MCP server URL into your AI client, and your site is connected.
+3. Upload images from your computer through a panel in the conversation, and your AI adds them to the WordPress media library.
+
 == Frequently Asked Questions ==
+
+= Is Vibe AI free? Do I need another AI subscription? =
+
+The plugin is free, and the WPVibe service has a free plan that includes every tool and skill with a daily allowance of WordPress actions. You bring the AI you already use: Vibe AI works with the free plans of Claude and ChatGPT, and it never charges for AI inference. Optional paid plans raise your daily WordPress action allowance, which is completely separate from your Claude or ChatGPT limits.
 
 = Which AI assistants work with Vibe AI? =
 
@@ -183,13 +216,47 @@ No. Vibe AI connects your AI assistant directly to your WordPress REST API over 
 
 = Can the AI break my WordPress site? =
 
-Vibe AI has multiple safety layers: draft theme isolation for file editing, file extension allowlists, path sandboxing, PHP syntax validation, WordPress capability checks, and WP-CLI command allowlisting. DELETE operations move to trash (never permanent delete). New posts default to draft status.
+Vibe AI has multiple safety layers: draft theme isolation for file editing, file extension allowlists, path sandboxing, PHP syntax validation, WordPress capability checks, and WP-CLI command allowlisting. Destructive operations (mutating database queries, user deletes, plugin uninstalls, permanent deletes) pause for an in-chat approval panel with a dry-run preview before anything runs, and every approved operation is recorded in the append-only Approval Log. DELETE operations move to trash (never permanent delete), new posts default to draft status, and publishing a draft theme keeps a backup of your previous theme files so you can roll back.
+
+= Does Vibe AI work with Elementor and other page builders? =
+
+Yes. Vibe AI creates and edits pages in Gutenberg, Elementor, and SeedProd, with built-in skills for each, plus dedicated Elementor endpoints for pages and Elementor Pro theme builder templates. Other builders work to varying degrees through the REST API.
+
+= Does Vibe AI work with WooCommerce? =
+
+Yes. Your AI can review your store and create, update, and bulk-edit WooCommerce products, prices, stock, and descriptions through conversation.
+
+= Does Vibe AI work with ACF and custom fields? =
+
+Yes. Custom fields are post meta under the hood, and Vibe AI reads and writes them correctly, including on custom post types where plain REST setups often fail silently. Plugins that register meta or expose the Abilities API work automatically.
+
+= Can I connect multiple WordPress sites? =
+
+Yes. Connected sites are unlimited on every plan, including the free plan. Connect all your sites to one account and switch between them in any conversation.
 
 = Do I need to know how to code to use Vibe AI? =
 
 No. Vibe AI lets you manage your WordPress site entirely through conversation with your AI assistant. No coding required for content management. Theme editing is also conversational, your AI writes the code for your WordPress theme.
 
 == Changelog ==
+
+= 1.6.0 =
+* New: WP-CLI checksum verification. "core verify-checksums" and "plugin verify-checksums" (single plugin or --all) compare installed files against the official WordPress.org checksums and report modified or missing files, so an assistant can run a file-integrity check when investigating a possibly compromised site.
+* Improvement: core verify-checksums also reports unknown files inside the core directories (the "File should not exist" check from real WP-CLI, the half that catches injected malware) and supports --include-root, --exclude, --version, and --locale. plugin verify-checksums skips readme.txt/readme.md by default (WordPress.org regenerates readmes after release) with --strict to include them, and reports files added to a plugin folder that are not part of the official release.
+* New: Read-only WP-CLI commands assistants ask for most: core version, core check-update, db tables, db prefix, post-type list, menu location list, theme mod list, and plugin get.
+* Feature: Unified cache purge. "cache purge" detects the installed cache plugin (LiteSpeed Cache, WP Rocket, SG Optimizer, WP Super Cache, W3 Total Cache, Breeze, plus the Elementor CSS cache) and calls each plugin's own purge API, then flushes the object cache. The plugin-specific spellings assistants guess first (litespeed-purge, elementor flush-css, rocket clean, sg purge, super-cache flush, w3-total-cache flush, breeze purge) work as scoped aliases.
+* New: "config get <constant>" reads a single configuration constant (and table_prefix) for diagnostics like WP_DEBUG or DISALLOW_FILE_EDIT. Credentials and secrets (database credentials and anything matching KEY, SALT, SECRET, PASSWORD, or TOKEN) are blocked outright, and config list/set/edit remain blocked.
+* New: "option patch insert|update|delete" makes surgical changes to one key inside a nested settings array (plugin settings like Rank Math) without rewriting the whole option.
+* Hardening: Deleting an option now pauses for browser approval with a preview of the stored value, since options have no trash and a plugin's entire configuration can live in one. The AI's own temporary options (wpvibe_task_ prefix) and transients stay approval-free, and the session-bypass checkbox covers repeated cleanup.
+* Feature: Role and capability editing, the gap core REST cannot fill (the reason role-editor plugins exist): cap add/remove on roles, role create (with --clone), role delete, role reset (restore WordPress defaults), and user add-cap/remove-cap. Every change pauses for browser approval with the literal grant spelled out, administrator-equivalent capabilities are flagged in the preview, and lockout protections refuse removing core capabilities from the administrator role, deleting the administrator role, or deleting the last administrator user. role reset is the escape hatch back to WordPress defaults.
+* New: "cron event run <hook>" and "cron event delete <hook>" (both approval-gated) complete the stuck-cron debugging loop alongside cron event list and cron test.
+* New: "theme install", "theme update", and "theme delete" (delete approval-gated; refuses the active theme and the parent of an active child theme), symmetric with the existing plugin management commands.
+* Feature: search-replace is now implemented (previously a stub). It performs serialized-data-aware replacements (nested arrays and objects are unserialized, replaced, and re-serialized with correct lengths, so widget settings and theme mods survive a domain migration), works table by table in primary-key chunks, skips the guid column by default (--include-guids to opt in), supports --dry-run, --skip-tables, --skip-columns, and explicit table arguments, and reports completed vs remaining tables if it hits the time budget. Live runs pause for browser approval with per-table match counts, and the preview warns loudly when the replacement would change the site URL; --dry-run runs without approval.
+* New: Permission diagnostics. "cap list <role>" (with --show-grant) and "role list" let an assistant show exactly which capability a role is missing instead of hand-waving at a permission error.
+* New: "maintenance-mode status" reports the effective maintenance state from all three sources: the core .maintenance file (honoring the 10-minute expiry), the wp-content/maintenance.php drop-in, and known maintenance/coming-soon plugins (SeedProd, LightStart, Under Construction, CMP, Maintenance) with their enable state.
+* New: "cron test" verifies WP-Cron spawning end to end (DISABLE_WP_CRON, ALTERNATE_WP_CRON, and a live loopback spawn check), so stuck-cron debugging has a first step.
+* New: Symmetric read commands: media image-size, transient get (with --network), menu item list, user get, and theme get.
+* New: Command discovery. "help" returns the full supported-command catalog (name, tier, usage, approval requirements) generated from the security allowlist, and "help <command>" filters it, so an assistant discovers what is supported instead of burning calls guessing. "cli version" and "cli info" return honest emulator identity (plugin version, WordPress and PHP versions) instead of an error, so an assistant probing the environment gets accurate expectations rather than concluding WP-CLI is broken.
 
 = 1.5.2 =
 * Fix: The WP-CLI plugin list command now reports update availability. It exposes "update" (available/none) and "update_version" fields and honors the --update=available filter, so an assistant can reliably see which plugins have updates instead of getting blank update info.
