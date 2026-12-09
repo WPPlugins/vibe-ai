@@ -441,10 +441,12 @@ class WPVibe_REST {
 				'field'       => array( 'type' => 'string', 'required' => false, 'sanitize_callback' => 'sanitize_key' ),
 				'meta_key'    => array( 'type' => 'string', 'required' => false, 'sanitize_callback' => 'sanitize_text_field' ),
 				'option_name' => array( 'type' => 'string', 'required' => false, 'sanitize_callback' => 'sanitize_text_field' ),
-				'old_content' => array( 'type' => 'string', 'required' => true, 'sanitize_callback' => array( 'WPVibe_REST', 'sanitize_file_content' ) ),
-				'new_content' => array( 'type' => 'string', 'required' => true, 'sanitize_callback' => array( 'WPVibe_REST', 'sanitize_file_content' ) ),
+				// Either old_content/new_content, or an `edits` list of them (checked in edit_content).
+				'old_content' => array( 'type' => 'string', 'required' => false, 'sanitize_callback' => array( 'WPVibe_REST', 'sanitize_file_content' ) ),
+				'new_content' => array( 'type' => 'string', 'required' => false, 'sanitize_callback' => array( 'WPVibe_REST', 'sanitize_file_content' ) ),
 				'replace_all' => array( 'type' => 'boolean', 'required' => false, 'default' => false ),
 				'whole_word'  => array( 'type' => 'boolean', 'required' => false, 'default' => false ),
+				'edits'       => array( 'type' => 'array', 'required' => false ),
 			),
 		) );
 
@@ -498,6 +500,7 @@ class WPVibe_REST {
 			'permission_callback' => array( $this, 'can_publish_theme' ),
 			'args'                => array(
 				'expected_source_hash' => array( 'type' => 'string', 'pattern' => '^[a-f0-9]{64}$' ),
+				'saved_customizations' => array( 'type' => 'string', 'enum' => array( 'set_aside', 'keep' ) ),
 			),
 		) );
 
@@ -645,46 +648,54 @@ class WPVibe_REST {
 			'args' => array( 'challenge' => array( 'type' => 'string', 'required' => true, 'maxLength' => 80 ) ),
 		) );
 
+		$snippet_args = array(
+			'action' => array(
+				'type'              => 'string',
+				'default'           => 'create',
+				'sanitize_callback' => 'sanitize_key',
+			),
+			'id' => array(
+				'type'              => 'integer',
+				'required'          => false,
+				'sanitize_callback' => 'absint',
+			),
+			// Required for create and update only; snippet_data() refuses a missing one.
+			'code' => array(
+				'type'     => 'string',
+				'required' => false,
+			),
+			'title' => array(
+				'type'              => 'string',
+				'required'          => false,
+				'sanitize_callback' => 'sanitize_text_field',
+			),
+			'code_type' => array(
+				'type'              => 'string',
+				'required'          => false,
+				'sanitize_callback' => 'sanitize_key',
+			),
+			'location' => array(
+				'type'              => 'string',
+				'required'          => false,
+				'sanitize_callback' => 'sanitize_key',
+			),
+			'insert_method' => array(
+				'type'              => 'string',
+				'default'           => 'auto',
+				'sanitize_callback' => 'sanitize_key',
+			),
+		);
 		register_rest_route( $namespace, '/code-snippet', array(
 			'methods'             => 'POST',
 			'callback'            => array( $this, 'code_snippet' ),
 			'permission_callback' => array( $this, 'can_edit_code_snippets_approved' ),
-			'args'                => array(
-				'action' => array(
-					'type'              => 'string',
-					'default'           => 'create',
-					'sanitize_callback' => 'sanitize_key',
-				),
-				'id' => array(
-					'type'              => 'integer',
-					'required'          => false,
-					'sanitize_callback' => 'absint',
-				),
-				'code' => array(
-					'type'     => 'string',
-					'required' => true,
-				),
-				'title' => array(
-					'type'              => 'string',
-					'required'          => true,
-					'sanitize_callback' => 'sanitize_text_field',
-				),
-				'code_type' => array(
-					'type'              => 'string',
-					'required'          => true,
-					'sanitize_callback' => 'sanitize_key',
-				),
-				'location' => array(
-					'type'              => 'string',
-					'required'          => true,
-					'sanitize_callback' => 'sanitize_key',
-				),
-				'insert_method' => array(
-					'type'              => 'string',
-					'default'           => 'auto',
-					'sanitize_callback' => 'sanitize_key',
-				),
-			),
+			'args'                => $snippet_args,
+		) );
+		register_rest_route( $namespace, '/code-snippet/dormant', array(
+			'methods'             => 'POST',
+			'callback'            => array( $this, 'code_snippet_dormant' ),
+			'permission_callback' => array( $this, 'can_edit_code_snippets_dormant' ),
+			'args'                => $snippet_args,
 		) );
 
 		register_rest_route( $namespace, '/cli/status', array(
@@ -696,10 +707,12 @@ class WPVibe_REST {
 
 		// --- SeedProd builder login (compile automation) ---
 
+		// Hidden from the index: agents otherwise call it on sites without SeedProd.
 		register_rest_route( $namespace, '/builder-login', array(
 			'methods'             => 'POST',
 			'callback'            => array( WPVibe_Builder_Login::instance(), 'mint' ),
 			'permission_callback' => array( $this, 'can_builder_login' ),
+			'show_in_index'       => false,
 			'args'                => array(
 				'page_id' => array(
 					'type'              => 'integer',
@@ -768,8 +781,21 @@ class WPVibe_REST {
 		register_rest_route( $namespace, '/upload-media', array(
 			'methods'             => 'POST',
 			'callback'            => array( $this, 'upload_media' ),
-			'permission_callback' => function () {
-				return current_user_can( 'upload_files' ) ? true : $this->missing_capability_error( 'upload_files' );
+			// The file is attached to post_id, so the account must be able to edit that post, as core's media endpoint
+			// requires (WordPress.org review 11-17, #1624).
+			'permission_callback' => function ( $request ) {
+				if ( ! current_user_can( 'upload_files' ) ) {
+					return $this->missing_capability_error( 'upload_files' );
+				}
+				$post_id = (int) $request->get_param( 'post_id' );
+				if ( $post_id <= 0 ) {
+					return true;
+				}
+				if ( ! get_post( $post_id ) ) {
+					/* translators: %d: post ID */
+					return new WP_Error( 'not_found', sprintf( __( 'Post #%d does not exist on this site, so the file cannot be attached to it. Check the ID, or upload without post_id.', 'vibe-ai' ), $post_id ), WPVibe_Error_Contract::data( 'not_found', false, array( 'status' => 404 ) ) );
+				}
+				return current_user_can( 'edit_post', $post_id ) ? true : $this->missing_capability_error( 'edit_post', $post_id );
 			},
 			'args'                => array(
 				'url' => array(
@@ -839,10 +865,21 @@ class WPVibe_REST {
 		$data      = array( 'status' => rest_authorization_required_code(), 'capability' => $capability );
 		$post_type = $post_id > 0 ? get_post_type( $post_id ) : '';
 		if ( $post_type ) {
-			// Admins pass can_edit_content's manage_options fallback, so only
-			// sub-admin accounts can reach this error and the reconnect advice
-			// is accurate for them.
 			$data['post_type'] = $post_type;
+			// An Administrator reaches this when the post type's own capabilities leave them out: reconnecting won't help.
+			if ( current_user_can( 'manage_options' ) ) {
+				return new WP_Error(
+					'wpvibe_missing_capability',
+					sprintf(
+						/* translators: 1: WordPress capability name, 2: post ID, 3: post type slug */
+						__( 'The connected Administrator account failed the "%1$s" check for post #%2$d (post type "%3$s"). This post type sets its own capabilities and does not grant them to this account, so WPVibe cannot edit it here. Edit it in that plugin\'s own screens or through its own API, or ask the user to give the account that post type\'s capabilities.', 'vibe-ai' ),
+						$capability,
+						$post_id,
+						$post_type
+					),
+					WPVibe_Error_Contract::data( 'capability_cpt_mapping', false, $data )
+				);
+			}
 			return new WP_Error(
 				'wpvibe_missing_capability',
 				sprintf(
@@ -1046,7 +1083,16 @@ class WPVibe_REST {
 	 * Per-command capability checks happen in the handler.
 	 */
 	public function can_run_cli() {
-		return current_user_can( 'manage_options' ) ? true : $this->missing_capability_error( 'manage_options' );
+		if ( current_user_can( 'manage_options' ) ) {
+			return true;
+		}
+		// A connection below Administrator can never run WP-CLI, and connect_site alone keeps its login (#1132).
+		$denied = $this->missing_capability_error( 'manage_options' );
+		return new WP_Error(
+			$denied->get_error_code(),
+			__( 'WP-CLI requires the WordPress capability "manage_options", which the connected account does not have, so no WP-CLI command can run on this connection. For content (posts, pages, media, terms), use rest_api on the /wp/v2 routes instead (rest_api_write for writes where it is listed). Only for admin-only work (plugins, themes, site settings): run remove_site for this site, then ask the user to run connect_site and approve it while logged in as an Administrator (connect_site alone keeps the same login). If the connected account already is an Administrator, a security plugin removed this capability and reconnecting cannot help.', 'vibe-ai' ),
+			$denied->get_error_data()
+		);
 	}
 
 	/**
@@ -1060,8 +1106,19 @@ class WPVibe_REST {
 			return new WP_Error( 'wpvibe_authorize_login_required', __( 'Log in to WordPress in this browser to approve the connection.', 'vibe-ai' ), array( 'status' => 401 ) );
 		}
 		$auth_header = is_object( $request ) && method_exists( $request, 'get_header' ) ? (string) $request->get_header( 'authorization' ) : '';
-		if ( '' !== $auth_header || ! empty( $_SERVER['PHP_AUTH_USER'] ) || ! empty( $_SERVER['HTTP_X_WPVIBE_AUTHORIZATION'] ) || $request->get_header( 'x_wpvibe_authorization' ) || ( function_exists( 'rest_get_authenticated_app_password' ) && null !== rest_get_authenticated_app_password() ) ) {
-			return new WP_Error( 'wpvibe_authorize_session_only', __( 'This route accepts the logged-in browser session only.', 'vibe-ai' ), array( 'status' => 403 ) );
+		// Same refusal as ever; it now names which signal tripped and how to get past it (#733).
+		$signal = '';
+		if ( function_exists( 'rest_get_authenticated_app_password' ) && null !== rest_get_authenticated_app_password() ) {
+			$signal = 'app_password';
+		} elseif ( ! empty( $_SERVER['HTTP_X_WPVIBE_AUTHORIZATION'] ) || $request->get_header( 'x_wpvibe_authorization' ) ) {
+			$signal = 'x_wpvibe_authorization';
+		} elseif ( '' !== $auth_header ) {
+			$signal = 'authorization_header';
+		} elseif ( ! empty( $_SERVER['PHP_AUTH_USER'] ) ) {
+			$signal = 'php_auth_user';
+		}
+		if ( '' !== $signal ) {
+			return new WP_Error( 'wpvibe_authorize_session_only', self::session_only_message( $signal ), array( 'status' => 403, 'signal' => $signal ) );
 		}
 		$nonce = $request->get_header( 'x_wp_nonce' );
 		if ( ! $nonce ) {
@@ -1071,6 +1128,17 @@ class WPVibe_REST {
 			return new WP_Error( 'wpvibe_authorize_nonce', __( 'Refresh this browser page and approve the connection again.', 'vibe-ai' ), array( 'status' => 403 ) );
 		}
 		return true;
+	}
+
+	/** What tripped the session-only check, and the way past it. */
+	private static function session_only_message( $signal ) {
+		if ( 'app_password' === $signal ) {
+			return __( 'This request signed in with an Application Password, not your browser session, so WPVibe will not create another password from it. Open the authorization link in a normal browser window where you are logged in to wp-admin, and click Approve there.', 'vibe-ai' );
+		}
+		if ( 'x_wpvibe_authorization' === $signal ) {
+			return __( 'This request carries an X-WPVibe-Authorization header, which a browser session never sends, so WPVibe will not create a password from it. Open the authorization link in a normal browser window where you are logged in to wp-admin, with extensions off. If this keeps appearing, ask your host whether a proxy or security layer adds that header.', 'vibe-ai' );
+		}
+		return __( 'This request carries a server login (HTTP Basic Auth: the extra username and password some hosts put in front of the site), sent by your browser or added by the server, so WPVibe cannot tell it apart from a stored password and will not create one. Turn the server password off for the site while you click Approve, or quit the browser completely so it stops sending a saved login, then open the authorization link again and click Approve. If it still appears, ask your host whether the server adds that login.', 'vibe-ai' );
 	}
 
 	public function authorize_preflight( $request ) {
@@ -1130,7 +1198,16 @@ class WPVibe_REST {
 		if ( true !== $ok ) {
 			return $ok;
 		}
-		return WPVibe_Op_Proof::verify( $request, '/wpvibe/v1/code-snippet', (string) $request->get_param( 'code' ) );
+		return WPVibe_Op_Proof::verify( $request, '/wpvibe/v1/code-snippet', WPVibe_Code_Snippet::proof_subject( $request ) );
+	}
+
+	/** No approval, but still only the Worker: the proof is signed for this route alone. */
+	public function can_edit_code_snippets_dormant( $request ) {
+		$ok = $this->can_edit_code_snippets();
+		if ( true !== $ok ) {
+			return $ok;
+		}
+		return WPVibe_Op_Proof::verify( $request, '/wpvibe/v1/code-snippet/dormant', WPVibe_Code_Snippet::proof_subject( $request ) );
 	}
 
 	public function can_check_op_proof( $request ) {
@@ -1144,24 +1221,47 @@ class WPVibe_REST {
 			return current_user_can( 'manage_options' ) ? true : $this->missing_capability_error( 'manage_options' );
 		}
 		$post_id = (int) $request->get_param( 'post_id' );
+		// Core maps edit_post on a missing ID to do_not_allow, which read as a capability problem with reconnect advice
+		// (#814). An account that can edit posts at all learns the ID is wrong; anyone else still gets the capability error.
+		if ( $post_id > 0 && ! get_post( $post_id ) && current_user_can( 'edit_posts' ) ) {
+			/* translators: %d: post ID */
+			return new WP_Error( 'not_found', sprintf( __( 'Post #%d does not exist on this site. Check the ID (search or list the posts first); the connection and its permissions are fine.', 'vibe-ai' ), $post_id ), WPVibe_Error_Contract::data( 'not_found', false, array( 'status' => 404 ) ) );
+		}
 		if ( $post_id > 0 ) {
-			// manage_options fallback: CPT capability mappings (WPForms, LMS
-			// plugins) fail edit_post even for admins. Post types with an
-			// explicit do_not_allow edit cap stay fenced for everyone.
-			if ( current_user_can( 'edit_post', $post_id ) || $this->admin_content_override( $post_id ) ) {
+			// Additional CSS: core maps custom_css's edit_post to a primitive edit_css no role has. Its own editors (the
+			// Customizer, global styles) need edit_theme_options and the edit_css meta cap (unfiltered_html), so do we (#1722).
+			if ( 'post' === $type && 'custom_css' === get_post_type( $post_id ) ) {
+				foreach ( array( 'edit_theme_options', 'edit_css' ) as $cap ) {
+					if ( ! current_user_can( $cap ) ) {
+						return new WP_Error(
+							'wpvibe_missing_capability',
+							sprintf(
+								/* translators: %s: WordPress capability name */
+								__( 'Editing this site\'s Additional CSS needs the WordPress capabilities edit_theme_options and edit_css, as WordPress\'s own Customizer does, and the connected account lacks "%s". An Administrator has both on a single site; on multisite only network super admins have edit_css, and nobody has it when DISALLOW_UNFILTERED_HTML is set.', 'vibe-ai' ),
+								$cap
+							),
+							WPVibe_Error_Contract::data( 'capability_role', false, array( 'status' => rest_authorization_required_code(), 'capability' => $cap, 'post_type' => 'custom_css' ) )
+						);
+					}
+				}
 				return true;
 			}
-			return $this->missing_capability_error( 'edit_post', $post_id );
+			// WPForms registers forms with map_meta_cap off, so core's edit_post needs a primitive no role has. Ask its own
+			// edit_form_single (#1753), for accounts with WPForms' manage capability: Pro also maps granted roles on a request
+			// carrying ?wpforms_form_preview, so its answer alone would let the URL widen who passes. This opens content/search;
+			// content/edit then refuses every form write (WPVibe_Content_Ops::wpforms_write_error).
+			if ( 'post' === $type && 'wpforms' === get_post_type( $post_id ) && function_exists( 'wpforms_current_user_can' ) ) {
+				$manage = wpforms_get_capability_manage_options();
+				if ( ! current_user_can( $manage ) ) {
+					return $this->missing_capability_error( $manage, $post_id );
+				}
+				return wpforms_current_user_can( 'edit_form_single', $post_id ) ? true : $this->missing_capability_error( 'edit_form_single', $post_id );
+			}
+			// The post's own edit_post, with no manage_options override: a post type's capabilities decide for every role
+			// (WordPress.org review 11-17, #1624).
+			return current_user_can( 'edit_post', $post_id ) ? true : $this->missing_capability_error( 'edit_post', $post_id );
 		}
 		return current_user_can( 'edit_posts' ) ? true : $this->missing_capability_error( 'edit_posts' );
-	}
-
-	private function admin_content_override( $post_id ) {
-		if ( ! current_user_can( 'manage_options' ) ) {
-			return false;
-		}
-		$pt_obj = get_post_type_object( get_post_type( $post_id ) );
-		return $pt_obj && 'do_not_allow' !== $pt_obj->cap->edit_posts;
 	}
 
 	// ------------------------------------------------------------------
@@ -1230,7 +1330,7 @@ class WPVibe_REST {
 	 * MCP to compare WPVIBE_VERSION strings — flags are forward-compatible.
 	 */
 	public static function feature_flags() {
-		return array( 'content_edit', 'content_search', 'code_snippet', 'beaver_save', 'breakdance_save', 'bricks_save', 'armor', 'authorize_mint', 'op_proof', 'op_proof_v2', 'detached_ops', 'connection_readiness', 'connection_status', 'svg_sanitize' );
+		return array( 'content_edit', 'content_search', 'code_snippet', 'code_snippet_dormant', 'beaver_save', 'breakdance_save', 'bricks_save', 'armor', 'authorize_mint', 'op_proof', 'op_proof_v2', 'detached_ops', 'connection_readiness', 'connection_status', 'svg_sanitize', 'content_read_range', 'content_edit_batch' );
 	}
 
 	public function get_site_info() {
@@ -1291,6 +1391,7 @@ class WPVibe_REST {
 			'active_theme' => array(
 				'name'              => $theme->get( 'Name' ),
 				'stylesheet'        => get_stylesheet(),
+				'template'          => get_template(),
 				'version'           => $theme->get( 'Version' ),
 				'wpvibe_authored'   => 'yes' === strtolower( trim( (string) $theme->get( 'WPVibe' ) ) ),
 				'uses_tailwind'     => file_exists( $theme_dir . '/theme.css' ),
@@ -1323,17 +1424,112 @@ class WPVibe_REST {
 		}
 	}
 
+	/** content/edit's `edits` list: at most this many, and this many bytes of old_content plus new_content in all. */
+	const CONTENT_EDIT_BATCH_MAX       = 50;
+	const CONTENT_EDIT_BATCH_MAX_BYTES = 2097152;
+
+	/** The `edits` list as {old_content, new_content, replace_all, whole_word} rows, or a 400 naming what is wrong. */
+	private static function content_edits( $edits ) {
+		$invalid = static function ( $message, $index = null ) {
+			return new WP_Error( 'invalid_edits', $message, WPVibe_Error_Contract::data( 'invalid_input', false, array_merge( array( 'status' => 400 ), null === $index ? array() : array( 'edit_index' => $index ) ) ) );
+		};
+		// The single form's flags are typed booleans the REST server checks; inside the list, check them here the same way.
+		$flag = static function ( $value ) {
+			if ( null === $value || is_bool( $value ) ) {
+				return (bool) $value;
+			}
+			$map = array( '1' => true, 'true' => true, '0' => false, 'false' => false, '' => false );
+			$key = is_int( $value ) ? (string) $value : ( is_string( $value ) ? strtolower( $value ) : null );
+			return null !== $key && array_key_exists( $key, $map ) ? $map[ $key ] : null;
+		};
+		if ( ! is_array( $edits ) || array() === $edits ) {
+			return $invalid( __( 'edits must be a non-empty list of {old_content, new_content} objects.', 'vibe-ai' ) );
+		}
+		if ( count( $edits ) > self::CONTENT_EDIT_BATCH_MAX ) {
+			/* translators: %d: maximum number of edits */
+			return $invalid( sprintf( __( 'edits holds at most %d edits; split the change into several calls.', 'vibe-ai' ), self::CONTENT_EDIT_BATCH_MAX ) );
+		}
+		$rows  = array();
+		$bytes = 0;
+		foreach ( array_values( $edits ) as $i => $e ) {
+			if ( ! is_array( $e ) || ! isset( $e['old_content'], $e['new_content'] ) || ! is_string( $e['old_content'] ) || ! is_string( $e['new_content'] ) ) {
+				/* translators: %d: 0-based index */
+				return $invalid( sprintf( __( 'edits[%d] needs old_content and new_content, both strings.', 'vibe-ai' ), $i ), $i );
+			}
+			$replace_all = $flag( $e['replace_all'] ?? null );
+			$whole_word  = $flag( $e['whole_word'] ?? null );
+			if ( null === $replace_all || null === $whole_word ) {
+				/* translators: %d: 0-based index */
+				return $invalid( sprintf( __( 'edits[%d]: replace_all and whole_word must be true or false.', 'vibe-ai' ), $i ), $i );
+			}
+			$bytes += strlen( $e['old_content'] ) + strlen( $e['new_content'] );
+			$rows[] = array(
+				'old_content' => $e['old_content'],
+				'new_content' => $e['new_content'],
+				'replace_all' => $replace_all,
+				'whole_word'  => $whole_word,
+			);
+		}
+		if ( $bytes > self::CONTENT_EDIT_BATCH_MAX_BYTES ) {
+			/* translators: %d: maximum size in bytes */
+			return $invalid( sprintf( __( 'edits carries more than %d bytes of old_content and new_content in all; split the change into several calls.', 'vibe-ai' ), self::CONTENT_EDIT_BATCH_MAX_BYTES ) );
+		}
+		return $rows;
+	}
+
 	public function edit_content( $request ) {
 		list( $type, $args ) = $this->content_target( $request );
-		$content_ops = new WPVibe_Content_Ops();
-		return $content_ops->edit(
-			$type,
-			$args,
-			$request->get_param( 'old_content' ),
-			$request->get_param( 'new_content' ),
-			(bool) $request->get_param( 'replace_all' ),
-			(bool) $request->get_param( 'whole_word' )
-		);
+		$edits = $request->get_param( 'edits' );
+		$old   = $request->get_param( 'old_content' );
+		$new   = $request->get_param( 'new_content' );
+		if ( null !== $edits ) {
+			if ( null !== $old || null !== $new ) {
+				return new WP_Error( 'invalid_edits', __( 'Send either an edits list or old_content/new_content, not both.', 'vibe-ai' ), WPVibe_Error_Contract::data( 'invalid_input', false, array( 'status' => 400 ) ) );
+			}
+			$edits = self::content_edits( $edits );
+			if ( is_wp_error( $edits ) ) {
+				return $edits;
+			}
+		} elseif ( null === $old || null === $new ) {
+			// What the route's `required` answered before the edits form existed.
+			$missing = array_keys( array_filter( array( 'old_content' => null === $old, 'new_content' => null === $new ) ) );
+			/* translators: %s: list of missing parameters (WordPress core's string, in core's text domain so it reads as core's REST error does) */
+			return new WP_Error( 'rest_missing_callback_param', sprintf( __( 'Missing parameter(s): %s', 'default' ), implode( ', ', $missing ) ), array( 'status' => 400, 'params' => $missing ) );
+		}
+		add_filter( 'wp_php_error_message', array( __CLASS__, 'edit_fatal_message' ), 10, 2 );
+		try {
+			$content_ops = new WPVibe_Content_Ops();
+			if ( null !== $edits ) {
+				return $content_ops->edit_batch( $type, $args, $edits );
+			}
+			return $content_ops->edit(
+				$type,
+				$args,
+				$old,
+				$new,
+				(bool) $request->get_param( 'replace_all' ),
+				(bool) $request->get_param( 'whole_word' )
+			);
+		} catch ( \Throwable $e ) {
+			$where = WPVibe_Error_Contract::php_error_location( $e->getMessage(), $e->getFile(), $e->getLine(), $e->getTrace() );
+			return new WP_Error( 'content_edit_fatal', sprintf(
+				/* translators: 1: error detail or a generic note 2: recovery advice */
+				__( 'The edit stopped with a PHP error in the site\'s code: %1$s. %2$s', 'vibe-ai' ),
+				'' !== $where ? $where : __( 'details are shown to administrators only', 'vibe-ai' ),
+				self::edit_fatal_advice()
+			), WPVibe_Error_Contract::data( 'wp_core', false, array( 'status' => 500 ) ) );
+		} finally {
+			remove_filter( 'wp_php_error_message', array( __CLASS__, 'edit_fatal_message' ), 10 );
+		}
+	}
+
+	// An uncatchable fatal (memory, time limit) during content/edit: administrators get the cause in WordPress's own error body.
+	public static function edit_fatal_message( $message, $error ) {
+		return WPVibe_Error_Contract::fatal_message( $message, $error, 'content/edit fatal', self::edit_fatal_advice() );
+	}
+
+	private static function edit_fatal_advice() {
+		return __( 'The change may already be stored, because WordPress writes it before most save hooks run: read the target back before doing anything else, and do not resend the same edit, because the same code fails the same way. The fix belongs in the plugin or theme that raised the error (update or deactivate it), or make this change in wp-admin. When the message names WordPress core or WPVibe itself, never deactivate WPVibe (it is this connection): report the message to WPVibe support.', 'vibe-ai' );
 	}
 
 	public function search_content( $request ) {
@@ -1485,7 +1681,7 @@ class WPVibe_REST {
 			return $check;
 		}
 		$draft = new WPVibe_Draft_Theme();
-		return $draft->publish();
+		return $draft->publish( $request ? $request->get_param( 'saved_customizations' ) : null );
 	}
 
 	public function get_preview_url() {
@@ -1512,6 +1708,10 @@ class WPVibe_REST {
 
 	public function code_snippet( $request ) {
 		return WPVibe_Code_Snippet::handle( $request );
+	}
+
+	public function code_snippet_dormant( $request ) {
+		return WPVibe_Code_Snippet::handle( $request, true );
 	}
 
 	/**
@@ -1584,6 +1784,11 @@ class WPVibe_REST {
 
 	public function op_receipt_get( $request ) {
 		$receipt = WPVibe_Op_Receipts::get_receipt( (string) $request->get_param( 'op_id' ) );
+		if ( null === $receipt && ! WPVibe_Op_Receipts::ready() ) {
+			// No receipts table (#1624): an op may have run without a receipt, so no found flag. The Worker reads a
+			// missing flag as unknown; found:false would tell it the op never ran and is safe to resubmit.
+			return rest_ensure_response( array( 'available' => false ) );
+		}
 		if ( null === $receipt ) {
 			return rest_ensure_response( array( 'found' => false ) );
 		}
@@ -1602,10 +1807,19 @@ class WPVibe_REST {
 	 * Polylang) use to rewrite the path into the REST request's language, so
 	 * a /de/ path could come back as the default-language page.
 	 *
+	 * The Worker sends the page URL's full pathname, which on a subdirectory
+	 * install (home https://x.test/blog) already starts with /blog; that
+	 * leading home path is dropped so it is not joined onto home twice. An
+	 * absolute URL is reduced to its path and query, so the fetch stays on home.
+	 *
 	 * @param string $path Path plus optional query string, as the Worker sent it.
 	 * @return string
 	 */
 	public static function loopback_url( $path ) {
+		$path = (string) $path;
+		if ( preg_match( '#^[a-z][a-z0-9+.-]*://[^/?\#]*(.*)$#i', $path, $m ) ) {
+			$path = $m[1];
+		}
 		$home = untrailingslashit( (string) get_option( 'home' ) );
 		if ( '' === $home ) {
 			return home_url( $path );
@@ -1613,7 +1827,14 @@ class WPVibe_REST {
 		if ( is_ssl() ) {
 			$home = set_url_scheme( $home, 'https' );
 		}
-		return $home . '/' . ltrim( (string) $path, '/' );
+		$home_path = untrailingslashit( (string) wp_parse_url( $home, PHP_URL_PATH ) );
+		if ( '' !== $home_path && 0 === strpos( $path, $home_path ) ) {
+			$next = substr( $path, strlen( $home_path ), 1 );
+			if ( false === $next || '' === $next || false !== strpos( '/?#', $next ) ) {
+				$path = (string) substr( $path, strlen( $home_path ) );
+			}
+		}
+		return $home . '/' . ltrim( $path, '/' );
 	}
 
 	public function get_rendered_html( $request ) {
@@ -1632,6 +1853,23 @@ class WPVibe_REST {
 
 		if ( is_wp_error( $response ) ) {
 			return $response;
+		}
+
+		// A server password in front of the site answers its own fetch too (#2006): its 401 page, with a Basic or Digest
+		// challenge (WordPress and its plugins send neither), is not the page. 424, not 401: the Worker reads a 401 from
+		// this route as its own sign-in failing.
+		$status = (int) wp_remote_retrieve_response_code( $response );
+		if ( 401 === $status && preg_match( '/^\s*(basic|digest)\b/i', implode( ',', (array) wp_remote_retrieve_header( $response, 'www-authenticate' ) ) ) ) {
+			return new WP_Error(
+				'wpvibe_loopback_denied',
+				sprintf(
+					/* translators: 1: HTTP status, 2: URL */
+					__( 'A server password (HTTP Basic Auth) answered the site\'s own fetch of %2$s with HTTP %1$d, so the page was not read. Allowing the server\'s own IP at that password lets the site read its pages.', 'vibe-ai' ),
+					$status,
+					self::loopback_url( $path )
+				),
+				WPVibe_Error_Contract::data( 'host_environment', false, array( 'status' => 424, 'loopback_status' => $status ) )
+			);
 		}
 
 		$html = wp_remote_retrieve_body( $response );
@@ -1659,9 +1897,29 @@ class WPVibe_REST {
 	public static function check_sideload_file( $tmp, $filename, $can_unfiltered_upload, $detected_mime = null ) {
 		$size = is_file( $tmp ) ? (int) filesize( $tmp ) : 0;
 		if ( $size <= 0 ) {
+			// A full disk or an unwritable temp folder also leaves download_url() 0 bytes: check the folder can hold a write before blaming the URL.
+			$probe  = trailingslashit( dirname( $tmp ) ) . 'wpvibe-storage-probe-' . uniqid();
+			$stored = WPVibe_Theme_Backup::fs()->put_contents( $probe, str_repeat( '0', 65536 ) );
+			wp_delete_file( $probe );
+			if ( ! $stored ) {
+				return new WP_Error(
+					'write_failed',
+					__( 'The site could not save the downloaded file (0 bytes were written): its temporary folder is full or not writable. This is the site\'s storage, not the URL, so another URL will fail the same way. Ask the site owner or their host to free disk space or make the temporary folder writable, then retry.', 'vibe-ai' ),
+					WPVibe_Error_Contract::data( 'filesystem', false, array( 'status' => 500 ) )
+				);
+			}
 			return new WP_Error(
 				'empty_file',
 				__( 'The URL returned an empty file (0 bytes), so there is nothing to add to the Media Library. Check that the URL points directly at the image file rather than an HTML page, a login redirect, or a hotlink-protected asset.', 'vibe-ai' ),
+				WPVibe_Error_Contract::data( 'invalid_input', false, array( 'status' => 400 ) )
+			);
+		}
+		// Core's streams transport writes a chunked response to disk undecoded (#953): a chunk-size line,
+		// then the image. No image format starts with hex digits and CRLF, and the file won't render.
+		if ( ! wp_get_image_mime( $tmp ) && preg_match( '/^[0-9a-f]{1,8}\r\n/i', (string) file_get_contents( $tmp, false, null, 0, 16 ) ) ) {
+			return new WP_Error(
+				'not_an_image',
+				__( 'The URL answered with HTTP chunked framing that was saved along with the response, so the file is not a usable image and nothing was added to the Media Library. Use a URL that serves the image file directly (a static file, not a script that streams it), or upload the image another way.', 'vibe-ai' ),
 				WPVibe_Error_Contract::data( 'invalid_input', false, array( 'status' => 400 ) )
 			);
 		}
@@ -1716,13 +1974,55 @@ class WPVibe_REST {
 	}
 
 	/**
-	 * Wrap a media_handle_sideload() failure that passed the type gate: what is
-	 * left is the move/write/directory family, so the filesystem cause holds.
+	 * media_handle_sideload(), telling a refusal by an upload prefilter (another
+	 * plugin's SVG sanitizer or file rule) apart from a filesystem failure: core
+	 * wraps both as the same upload_error.
+	 *
+	 * @param array  $file_array name + tmp_name.
+	 * @param int    $post_id    Parent post.
+	 * @param string $title      Attachment title.
+	 * @return int|WP_Error Attachment id, or the wrapped failure.
+	 */
+	private static function media_sideload( array $file_array, $post_id, $title ) {
+		$refused = false;
+		$watch   = function ( $file ) use ( &$refused, $file_array ) {
+			if ( is_array( $file ) && ( $file['tmp_name'] ?? null ) === $file_array['tmp_name'] ) {
+				$refused = isset( $file['error'] ) && ! is_numeric( $file['error'] ) && $file['error'];
+			}
+			return $file;
+		};
+		add_filter( 'wp_handle_sideload_prefilter', $watch, PHP_INT_MAX );
+		try {
+			$id = media_handle_sideload( $file_array, $post_id, $title );
+		} finally {
+			remove_filter( 'wp_handle_sideload_prefilter', $watch, PHP_INT_MAX );
+		}
+		return is_wp_error( $id ) ? self::sideload_failure_error( $id, $refused ) : $id;
+	}
+
+	/**
+	 * Wrap a media_handle_sideload() failure that passed the type gate. A refusal
+	 * by an upload prefilter or core's own type check is the site's upload rules;
+	 * what is left is the move/write/directory family, so the filesystem cause holds.
 	 *
 	 * @param WP_Error $inner
+	 * @param bool     $refused Whether an upload prefilter set the error.
 	 * @return WP_Error
 	 */
-	public static function sideload_failure_error( $inner ) {
+	public static function sideload_failure_error( $inner, $refused = false ) {
+		$message = $inner->get_error_message();
+		// Core's own message in core's text domain ('default'), translated as core translated it, so the comparison holds on every site language.
+		if ( $refused || __( 'Sorry, you are not allowed to upload this file type.', 'default' ) === $message ) {
+			return new WP_Error(
+				'invalid_file_type',
+				sprintf(
+					/* translators: %s: the site's own refusal message */
+					__( 'This site refused the file before saving it ("%s"). One of the site\'s upload rules turned it away: the allowed file types, or another plugin\'s upload filter, such as an SVG plugin that could not sanitize the file or that limits who may upload SVG. Resending the same file gets the same answer. Use a PNG or JPG instead, or ask a site administrator to allow this file in that plugin\'s settings or the site\'s allowed file types.', 'vibe-ai' ),
+					$message
+				),
+				WPVibe_Error_Contract::data( 'not_supported', false, array( 'status' => 415, 'inner_code' => (string) $inner->get_error_code() ) )
+			);
+		}
 		return new WP_Error(
 			'upload_failed',
 			sprintf(
@@ -1790,6 +2090,7 @@ class WPVibe_REST {
 			$ips = WPVibe_REST::resolve_public_ips( $host );
 			// Fail closed: with no validated public IP, pin to TEST-NET-1 (RFC 5737, unroutable).
 			$target = $ips ? $ips[0] : '192.0.2.1';
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.curl_curl_setopt -- sets CURLOPT_RESOLVE on WordPress's HTTP API handle via the http_api_curl hook (SSRF: pins the validated IP); no direct cURL request.
 			curl_setopt( $handle, CURLOPT_RESOLVE, array( "{$host}:{$port}:{$target}" ) );
 		};
 		add_action( 'http_api_curl', $pin_dns, 10, 3 );
@@ -1849,12 +2150,12 @@ class WPVibe_REST {
 			);
 
 			// Sideload into the media library.
-			$attachment_id = media_handle_sideload( $file_array, $post_id, $title );
+			$attachment_id = self::media_sideload( $file_array, $post_id, $title );
 
 			// Clean up temp file if sideload failed.
 			if ( is_wp_error( $attachment_id ) ) {
 				wp_delete_file( $tmp );
-				return self::sideload_failure_error( $attachment_id );
+				return $attachment_id;
 			}
 		}
 
@@ -1974,7 +2275,7 @@ class WPVibe_REST {
 		add_filter( 'wp_check_filetype_and_ext', $vouch, 99, 3 );
 		try {
 			$rejection = self::check_sideload_file( $tmp, $name, false, 'image/svg+xml' );
-			$id        = is_wp_error( $rejection ) ? $rejection : media_handle_sideload( array( 'name' => $name, 'tmp_name' => $tmp ), $post_id, $title );
+			$id        = is_wp_error( $rejection ) ? $rejection : self::media_sideload( array( 'name' => $name, 'tmp_name' => $tmp ), $post_id, $title );
 		} finally {
 			remove_filter( 'wp_check_filetype_and_ext', $vouch, 99 );
 		}
@@ -1982,7 +2283,7 @@ class WPVibe_REST {
 			return $rejection;
 		}
 		if ( is_wp_error( $id ) ) {
-			return self::sideload_failure_error( $id );
+			return $id;
 		}
 		self::store_svg_metadata( (int) $id, $result['content'] );
 
@@ -2081,7 +2382,12 @@ class WPVibe_REST {
 			'url'     => $url,
 			'force'   => true,
 		) );
-		return rest_ensure_response( array( 'navigating' => $url ) );
+		// The connected account's own live reload switch (#1609), so the Worker doesn't tell the AI the browser moved when that
+		// user's pages ignore navigation (#1636). The switch acts as a page loads: a tab opened before it was turned off still follows.
+		return rest_ensure_response( array(
+			'navigating'  => $url,
+			'live_reload' => ! WPVibe_Live_Reload::is_off_for( get_current_user_id() ),
+		) );
 	}
 
 	// ------------------------------------------------------------------

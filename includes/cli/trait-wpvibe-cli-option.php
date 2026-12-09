@@ -15,15 +15,8 @@ trait WPVibe_CLI_Option {
 			return $this->error_result( __( 'Option key required.', 'vibe-ai' ) );
 		}
 
-		$readable = null !== self::match_option_name( $positional[0], self::READABLE_BLOCKED_OPTIONS );
-		if ( ! $readable && null !== self::match_option_name( $positional[0], self::BLOCKED_OPTIONS ) ) {
-			return $this->error_result(
-				sprintf(
-					/* translators: %s: option key */
-					__( 'Option \'%s\' is blocked for security.', 'vibe-ai' ),
-					$positional[0]
-				)
-			);
+		if ( self::is_secret_option( $positional[0] ) ) {
+			return $this->error_result( $this->secret_option_refusal( $positional[0] ) );
 		}
 
 		// Collation-independent backstop: match_option_name canonicalizes a
@@ -42,7 +35,9 @@ trait WPVibe_CLI_Option {
 			/* translators: %s: option key */
 			return $this->error_result( sprintf( __( 'Option \'%s\' not found.', 'vibe-ai' ), $positional[0] ) );
 		}
-		$note = '';
+		$masked = 0;
+		$value  = self::mask_secrets( $positional[0], $value, $masked );
+		$note   = '';
 		if ( is_string( $value ) ) {
 			$trimmed = trim( $value );
 			if ( '' !== $trimmed && ( '[' === $trimmed[0] || '{' === $trimmed[0] ) && null !== json_decode( $trimmed, true ) ) {
@@ -54,7 +49,7 @@ trait WPVibe_CLI_Option {
 		return array(
 			'exit_code' => 0,
 			'stdout'    => is_scalar( $value ) ? (string) $value : wp_json_encode( $value, JSON_PRETTY_PRINT ),
-			'stderr'    => $note,
+			'stderr'    => trim( $this->secret_mask_note( $positional[0], $masked ) . ' ' . $note ),
 		);
 	}
 
@@ -64,15 +59,16 @@ trait WPVibe_CLI_Option {
 			return $this->error_result( __( 'Usage: option pluck <option> <key-path>...', 'vibe-ai' ) );
 		}
 
+		// Upstream also takes yaml; refuse it and any other value loudly rather than print plain text under its name.
+		$format = ! isset( $flags['format'] ) ? 'plaintext' : ( is_string( $flags['format'] ) ? strtolower( $flags['format'] ) : '' );
+		if ( ! in_array( $format, array( 'plaintext', 'json' ), true ) ) {
+			/* translators: %s: requested format */
+			return $this->error_result( sprintf( __( '`option pluck` supports --format=json|plaintext; --format=%s is not emulated.', 'vibe-ai' ), $format ) );
+		}
+
 		$key = $positional[0];
-		if ( null === self::match_option_name( $key, self::READABLE_BLOCKED_OPTIONS ) && null !== self::match_option_name( $key, self::BLOCKED_OPTIONS ) ) {
-			return $this->error_result(
-				sprintf(
-					/* translators: %s: option key */
-					__( 'Option \'%s\' is blocked for security.', 'vibe-ai' ),
-					$key
-				)
-			);
+		if ( self::is_secret_option( $key ) ) {
+			return $this->error_result( $this->secret_option_refusal( $key ) );
 		}
 
 		// Collation-independent backstop (see handle_option_get): the non-ASCII
@@ -88,6 +84,8 @@ trait WPVibe_CLI_Option {
 			/* translators: %s: option key */
 			return $this->error_result( sprintf( __( 'Option \'%s\' not found.', 'vibe-ai' ), $key ) );
 		}
+		// Masked as a whole before the path is walked, so a path to a secret field reaches the mask, never the secret.
+		$value = self::mask_secrets( $key, $value );
 
 		$node  = $value;
 		$trail = '';
@@ -102,6 +100,21 @@ trait WPVibe_CLI_Option {
 				/* translators: %s: key path */
 				return $this->error_result( sprintf( __( 'No data exists at key path \'%s\'.', 'vibe-ai' ), $trail ) );
 			}
+		}
+
+		// Upstream prints json_encode( $value ) here; the 'format' key marks typed output for the Worker.
+		if ( 'json' === $format ) {
+			$json = wp_json_encode( $node );
+			if ( false === $json ) {
+				/* translators: %s: key path */
+				return $this->error_result( sprintf( __( 'The value at key path \'%s\' cannot be encoded as JSON.', 'vibe-ai' ), $trail ) );
+			}
+			return array(
+				'exit_code' => 0,
+				'stdout'    => $json,
+				'stderr'    => '',
+				'format'    => 'json',
+			);
 		}
 
 		return array(
@@ -178,16 +191,18 @@ trait WPVibe_CLI_Option {
 		foreach ( $rows as $row ) {
 			// Canonicalize rather than strict compare: a stored row name that
 			// differs only by case from a blocked one must still be filtered out.
-			if ( null === self::match_option_name( $row['option_name'], self::READABLE_BLOCKED_OPTIONS ) && null !== self::match_option_name( $row['option_name'], self::BLOCKED_OPTIONS ) ) {
+			if ( self::is_secret_option( $row['option_name'] ) ) {
 				continue;
 			}
+			// The raw (serialized) text: mask_secrets() unserializes it without classes, and masks it whole if it cannot.
+			$row['option_value'] = (string) self::mask_secrets( $row['option_name'], (string) $row['option_value'] );
 			if ( strlen( $row['option_value'] ) > 200 ) {
 				$row['option_value'] = mb_substr( $row['option_value'], 0, 200 ) . '...[truncated]';
 			}
 			$results[] = $row;
 		}
 
-		// Notice keys off the raw row count: BLOCKED_OPTIONS filtering can drop
+		// Notice keys off the raw row count: SECRET_OPTIONS filtering can drop
 		// rows below the cap while more still matched in the database.
 		return $this->success_result(
 			$this->format_rows( $results, $flags, 'option_name' ),
@@ -236,6 +251,14 @@ trait WPVibe_CLI_Option {
 		}
 		$key   = $positional[0];
 
+		// John, 2026-10-20 (#887): the CLI may turn approval bypass off, never on.
+		if ( self::is_bypass_option( $key ) ) {
+			$parsed = $this->parse_option_value( $positional[1], $flags, WPVibe_Approval_Bypass::OPTION );
+			if ( ! isset( $parsed['error'] ) && ! WPVibe_Approval_Bypass::turns_on( $parsed['value'] ) ) {
+				return $this->turn_bypass_off();
+			}
+		}
+
 		if ( null !== self::match_option_name( $key, self::BLOCKED_OPTIONS ) ) {
 			return $this->error_result(
 				sprintf(
@@ -256,6 +279,9 @@ trait WPVibe_CLI_Option {
 			return $this->error_result( $parsed['error'] );
 		}
 		$value = $parsed['value'];
+		if ( self::holds_secret_mask( $positional[1] ) || self::holds_secret_mask( $value ) ) {
+			return $this->error_result( self::secret_mask_write_refusal( $key ) );
+		}
 
 		// Type-shape guard: silently flipping an option between scalar and
 		// array/object corrupts the owning plugin (LiteSpeed newline lists,
@@ -330,6 +356,9 @@ trait WPVibe_CLI_Option {
 			return $this->error_result( $parsed['error'] );
 		}
 		$value = $parsed['value'];
+		if ( self::holds_secret_mask( $positional[1] ) || self::holds_secret_mask( $value ) ) {
+			return $this->error_result( self::secret_mask_write_refusal( $key ) );
+		}
 
 		$autoload = 'yes';
 		if ( isset( $flags['autoload'] ) ) {
@@ -345,8 +374,8 @@ trait WPVibe_CLI_Option {
 			'summary'      => "Option added: {$key}",
 			'action_label' => 'Refresh',
 		) );
-		/* translators: %s: option key */
-		return $this->success_result( array( 'message' => sprintf( __( 'Added option \'%s\' (autoload=%s).', 'vibe-ai' ), $key, $autoload ) ) );
+		/* translators: 1: option key, 2: autoload value (yes or no). */
+		return $this->success_result( array( 'message' => sprintf( __( 'Added option \'%1$s\' (autoload=%2$s).', 'vibe-ai' ), $key, $autoload ) ) );
 	}
 
 
@@ -361,6 +390,10 @@ trait WPVibe_CLI_Option {
 		// HARD-BLOCK — these options are never approval-gated. No legitimate AI
 		// workflow needs to delete them. Checked across the whole list before any
 		// write, so a blocked key cannot ride along behind a permitted one.
+		// Deleting approval bypass turns it off, which the CLI may do (#887), but only on its own.
+		if ( 1 === count( $keys ) && self::is_bypass_option( $keys[0] ) ) {
+			return $this->turn_bypass_off();
+		}
 		foreach ( $keys as $key ) {
 			if ( null !== self::match_option_name( $key, self::BLOCKED_OPTIONS ) ) {
 				return $this->error_result( $this->blocked_option_message( $key, 'deleted' ) );
@@ -424,6 +457,9 @@ trait WPVibe_CLI_Option {
 
 		if ( ! empty( $flags['expired'] ) ) {
 			$count = $this->purge_expired_transients();
+			if ( null === $count ) {
+				return $this->success_result( array( 'message' => __( 'This site uses a persistent object cache, which expires transients on its own. Nothing was deleted.', 'vibe-ai' ) ) );
+			}
 			WPVibe_Change_Tracker::mark( array( 'summary' => "Expired transients purged: {$count}", 'action_label' => 'Refresh' ) );
 			/* translators: %d: number of expired transients deleted */
 			return $this->success_result( array( 'message' => sprintf( __( 'Deleted %d expired transient(s).', 'vibe-ai' ), $count ) ) );
@@ -483,25 +519,32 @@ trait WPVibe_CLI_Option {
 	}
 
 
+	/**
+	 * WordPress's own cleanup (delete_expired_transients), for this site's transients
+	 * only. A persistent object cache expires transients itself and its entries may be
+	 * fresher than a stale database timeout, so nothing is touched there; otherwise one
+	 * statement removes each value/timeout pair whose timeout is past at delete time.
+	 */
 	private function purge_expired_transients() {
 		global $wpdb;
-		$now = time();
+		if ( wp_using_ext_object_cache() ) {
+			return null;
+		}
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-		$expired = $wpdb->get_col(
+		$deleted = $wpdb->query(
 			$wpdb->prepare(
-				"SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s AND option_value < %d",
+				"DELETE a, b FROM {$wpdb->options} a, {$wpdb->options} b
+				WHERE a.option_name LIKE %s
+				AND a.option_name NOT LIKE %s
+				AND b.option_name = CONCAT( '_transient_timeout_', SUBSTRING( a.option_name, %d ) )
+				AND b.option_value < %d",
+				$wpdb->esc_like( '_transient_' ) . '%',
 				$wpdb->esc_like( '_transient_timeout_' ) . '%',
-				$now
+				strlen( '_transient_' ) + 1,
+				time()
 			)
 		);
-		$count = 0;
-		foreach ( $expired as $timeout_name ) {
-			$name = preg_replace( '/^_transient_timeout_/', '', $timeout_name );
-			if ( delete_transient( $name ) ) {
-				$count++;
-			}
-		}
-		return $count;
+		return (int) floor( max( 0, (int) $deleted ) / 2 );
 	}
 
 
@@ -573,6 +616,9 @@ trait WPVibe_CLI_Option {
 				return $this->error_result( $parsed['error'] );
 			}
 			$value = $parsed['value'];
+			if ( self::holds_secret_mask( $raw ) || self::holds_secret_mask( $value ) ) {
+				return $this->error_result( self::secret_mask_write_refusal( $key ) );
+			}
 		}
 
 		if ( 'update' === $action ) {
@@ -790,18 +836,35 @@ trait WPVibe_CLI_Option {
 
 
 	private function handle_transient_get( $positional, $flags ) {
+		// --format is accepted and ignored, as option get does: arrays and objects already come back as JSON.
+		$reject = $this->reject_unknown_flags( 'transient get', $flags, array( 'network', 'format' ) );
+		if ( $reject ) {
+			return $reject;
+		}
 		if ( empty( $positional[0] ) ) {
 			return $this->error_result( __( 'Transient key required. Usage: transient get <key> [--network]', 'vibe-ai' ) );
 		}
-		$value = ! empty( $flags['network'] ) ? get_site_transient( $positional[0] ) : get_transient( $positional[0] );
+		$network = ! empty( $flags['network'] );
+		// On multisite a site transient lives in the network-wide sitemeta table, not this site's options.
+		if ( $network && ! $this->has_network_scope() ) {
+			return $this->error_result( __( 'Refused: on a multisite network, --network reads the network\'s own transients, which a site administrator account cannot read. Drop --network to read this site\'s transient, or use a Super Admin account.', 'vibe-ai' ) );
+		}
+		$name = ( $network ? '_site_transient_' : '_transient_' ) . $positional[0];
+		if ( self::is_secret_option( $name ) ) {
+			/* translators: %s: transient key */
+			return $this->error_result( sprintf( __( 'Transient \'%s\' is blocked for security.', 'vibe-ai' ), $positional[0] ) );
+		}
+		$value = $network ? get_site_transient( $positional[0] ) : get_transient( $positional[0] );
 		if ( false === $value ) {
 			/* translators: %s: transient key */
 			return $this->error_result( sprintf( __( 'Transient \'%s\' is not set (or has expired).', 'vibe-ai' ), $positional[0] ) );
 		}
+		$masked = 0;
+		$value  = self::mask_secrets( $positional[0], $value, $masked );
 		return array(
 			'exit_code' => 0,
 			'stdout'    => is_scalar( $value ) ? (string) $value : wp_json_encode( $value, JSON_PRETTY_PRINT ),
-			'stderr'    => '',
+			'stderr'    => $this->secret_mask_note( $name, $masked ),
 		);
 	}
 
@@ -834,6 +897,33 @@ trait WPVibe_CLI_Option {
 	}
 
 
+	/** Refusal for a read of an option whose whole value is a secret (SECRET_OPTIONS). */
+	private function secret_option_refusal( $key ) {
+		return sprintf(
+			/* translators: %s: option key */
+			__( 'Option \'%s\' is blocked for security: it holds a key, salt or credential, which WPVibe never returns. The user can see it in wp-admin.', 'vibe-ai' ),
+			$key
+		);
+	}
+
+	/** The note a read carries when it masked values, so the AI neither reports nor writes back the placeholder. */
+	private function secret_mask_note( $key, $masked ) {
+		if ( $masked < 1 ) {
+			return '';
+		}
+		return sprintf(
+			/* translators: 1: number of values, 2: option key */
+			_n(
+				'Note: %1$d value in \'%2$s\' is shown as [wpvibe-masked: ...] because it looks like a password, API key or token; WPVibe does not return those. Writing the placeholder back is refused: to change other fields use `option patch update %2$s <key-path> <value>`.',
+				'Note: %1$d values in \'%2$s\' are shown as [wpvibe-masked: ...] because they look like passwords, API keys or tokens; WPVibe does not return those. Writing the placeholders back is refused: to change other fields use `option patch update %2$s <key-path> <value>`.',
+				$masked,
+				'vibe-ai'
+			),
+			$masked,
+			$key
+		);
+	}
+
 	private function blocked_option_message( $key, $verb ) {
 		return implode( "\n", array(
 			'<wpvibe-blocked-option>',
@@ -848,9 +938,45 @@ trait WPVibe_CLI_Option {
 	}
 
 
+	/** The approval-bypass option, under any spelling match_option_name folds (#887). */
+	private static function is_bypass_option( $key ) {
+		return WPVibe_Approval_Bypass::OPTION === self::match_option_name( $key, self::BLOCKED_OPTIONS );
+	}
+
+	/** Off is the option's absence; guard_value stays the backstop for every other writer. */
+	private function turn_bypass_off() {
+		$was_on = WPVibe_Approval_Bypass::is_on();
+		delete_option( WPVibe_Approval_Bypass::OPTION );
+		if ( WPVibe_Approval_Bypass::is_on() ) {
+			return $this->error_result( __( 'Could not turn off "Dangerously bypass approvals": the option is still set after the delete. A site administrator can turn it off with the button in the bypass banner in wp-admin.', 'vibe-ai' ) );
+		}
+		if ( $was_on && class_exists( 'WPVibe_Audit_Log' ) ) {
+			$user  = wp_get_current_user();
+			$login = is_object( $user ) && isset( $user->user_login ) ? (string) $user->user_login : '';
+			WPVibe_Audit_Log::log_execution( array(
+				'operation'      => 'approval_bypass:off',
+				'command'        => 'WP-CLI: Dangerously bypass approvals turned off',
+				'result_summary' => sprintf( 'by %s', $login ),
+			) );
+		}
+		WPVibe_Change_Tracker::mark( array(
+			'summary'      => 'Approval bypass turned off',
+			'action_label' => 'Refresh',
+		) );
+		return $this->success_result( array( 'message' => $was_on
+			? __( 'Turned off "Dangerously bypass approvals": WPVibe asks for approval again before risky changes.', 'vibe-ai' )
+			: __( '"Dangerously bypass approvals" is already off.', 'vibe-ai' ) ) );
+	}
+
 	/** Blocked options with a supported narrow-door command get it named in the refusal. */
 	private function blocked_option_alternative( $key ) {
 		$canonical = self::match_option_name( $key, self::BLOCKED_OPTIONS );
+		if ( in_array( $canonical, WPVibe_Code_Snippet::STORAGE_OPTIONS, true ) ) {
+			return ' ' . WPVibe_Code_Snippet::write_refusal_text();
+		}
+		if ( 'wpvibe_bypass_approvals' === $canonical ) {
+			return ' ' . __( 'Only a site administrator can change "Dangerously bypass approvals", on the WPVibe page in wp-admin.', 'vibe-ai' );
+		}
 		if ( 'auto_update_plugins' === $canonical ) {
 			return ' ' . __( 'To change plugin auto-updates, use `plugin auto-updates enable <slug>` or `plugin auto-updates disable <slug>` instead.', 'vibe-ai' );
 		}

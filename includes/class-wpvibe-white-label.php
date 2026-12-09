@@ -4,13 +4,15 @@
  *
  * When the wpvibe_hide_from_admins option is truthy, every WPVibe surface
  * in wp-admin is suppressed for every user: admin menu, dashboard widget,
- * Plugins-row entry, post-edit sidebar, update listing, and Site Health
- * plugin entries. The site keeps working through the MCP connection; the
- * agency manages it via AI.
+ * Plugins-row entry, post-edit sidebar, and Site Health plugin entries.
+ * Update notices stay visible: WordPress.org forbids hiding them, so the
+ * Plugins row comes back while an update is available. The
+ * site keeps working through the MCP connection; the agency manages it
+ * via AI.
  *
  * Rails: enabling requires an active WPVibe connection, the plugin enrolls
- * itself in core auto-updates while hidden (there is no visible Plugins row
- * to update from, and it cannot update itself over its own connection), and
+ * itself in core auto-updates while hidden (the Plugins row shows only while
+ * an update is pending, and it cannot update itself over its own connection), and
  * hiding self-reverts after 30 days without an authenticated WPVibe request
  * so abandoned sites always resurface.
  *
@@ -34,7 +36,6 @@ class WPVibe_White_Label {
 
 	private function __construct() {
 		add_filter( 'all_plugins', array( $this, 'filter_plugins_list' ) );
-		add_filter( 'site_transient_update_plugins', array( $this, 'filter_update_listing' ) );
 		add_filter( 'debug_information', array( $this, 'filter_site_health' ) );
 		add_action( 'admin_init', array( $this, 'maybe_auto_unhide' ), 5 );
 		add_action( 'add_option_' . self::OPTION, array( $this, 'on_option_added' ), 10, 2 );
@@ -86,39 +87,30 @@ class WPVibe_White_Label {
 	 * Remove the WPVibe row from the plugins.php list table. wp-admin only:
 	 * WP-CLI applies the all_plugins filter too, and there the row must stay
 	 * visible — shell access is a documented recovery path, and hiding it
-	 * would break `wp plugin update vibe-ai` on hidden sites.
+	 * would break `wp plugin update vibe-ai` on hidden sites. The row also
+	 * stays while WordPress knows of a newer WPVibe: its "new version
+	 * available" line hangs off this row (#1501).
 	 *
 	 * @param array $plugins
 	 * @return array
 	 */
 	public function filter_plugins_list( $plugins ) {
-		if ( is_admin() && ! wp_doing_cron() && self::is_hidden() && defined( 'WPVIBE_PLUGIN_BASENAME' ) ) {
+		if ( is_admin() && ! wp_doing_cron() && self::is_hidden() && defined( 'WPVIBE_PLUGIN_BASENAME' ) && ! self::update_available() ) {
 			unset( $plugins[ WPVIBE_PLUGIN_BASENAME ] );
 		}
 		return $plugins;
 	}
 
 	/**
-	 * Strip WPVibe from admin-screen update listings (update-core.php, the
-	 * update count bubble). Cron is deliberately untouched — the auto-updater
-	 * must still see the update or hidden sites go stale.
-	 *
-	 * @param mixed $value
-	 * @return mixed
+	 * Whether WordPress's update check lists a newer WPVibe and core would print its update line for this user:
+	 * only with update_plugins, and never on a multisite sub-site. Otherwise the row would come back with no line.
 	 */
-	public function filter_update_listing( $value ) {
-		if ( ! is_object( $value ) || ! defined( 'WPVIBE_PLUGIN_BASENAME' ) ) {
-			return $value;
+	private static function update_available() {
+		if ( is_multisite() || ! current_user_can( 'update_plugins' ) ) {
+			return false;
 		}
-		if ( ! is_admin() || wp_doing_cron() || ! self::is_hidden() ) {
-			return $value;
-		}
-		foreach ( array( 'response', 'no_update' ) as $bucket ) {
-			if ( isset( $value->{$bucket}[ WPVIBE_PLUGIN_BASENAME ] ) ) {
-				unset( $value->{$bucket}[ WPVIBE_PLUGIN_BASENAME ] );
-			}
-		}
-		return $value;
+		$updates = get_site_transient( 'update_plugins' );
+		return is_object( $updates ) && ! empty( $updates->response[ WPVIBE_PLUGIN_BASENAME ] );
 	}
 
 	/**
@@ -175,6 +167,12 @@ class WPVibe_White_Label {
 	 */
 	private function sync_auto_updates( $value ) {
 		if ( ! self::truthy( $value ) || ! defined( 'WPVIBE_PLUGIN_BASENAME' ) ) {
+			return;
+		}
+		// Only someone who may change plugin updates changes the auto-update list (WordPress.org review 11-17, #1624): on
+		// multisite it is a network setting, so manage_network_plugins; on a single site update_plugins, which
+		// DISALLOW_FILE_MODS or a security plugin can take from Administrators. The white label still hides WPVibe.
+		if ( ! current_user_can( is_multisite() ? 'manage_network_plugins' : 'update_plugins' ) ) {
 			return;
 		}
 		// Shared helper with the CLI verb: core's auto-updater reads the SITE

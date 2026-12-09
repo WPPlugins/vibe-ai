@@ -79,7 +79,7 @@ class WPVibe_Edit_Affordance {
 	 * surrounding row.
 	 */
 	public function enqueue_admin_focus_assets( $hook ) {
-		$screen = get_current_screen();
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
 		$ok     = in_array( $hook, array( 'post.php', 'post-new.php' ), true )
 			|| ( $screen && 'settings_page_' . WPVibe_Settings::PAGE_SLUG === $screen->id );
 		if ( ! $ok ) {
@@ -120,7 +120,7 @@ function wpvibe_edit_attr( $post_id, $key ) {
 	if ( ! $post_type || ! WPVibe_Fields::instance()->get_field( $post_type, $key ) ) {
 		return;
 	}
-	printf( ' data-wpvibe-edit="%d:%s"', $post_id, esc_attr( $key ) );
+	printf( ' data-wpvibe-edit="%d:%s"', (int) $post_id, esc_attr( $key ) );
 }
 
 /**

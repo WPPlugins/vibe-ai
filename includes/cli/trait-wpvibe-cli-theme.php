@@ -52,6 +52,10 @@ trait WPVibe_CLI_Theme {
 		if ( empty( $positional[0] ) ) {
 			return $this->error_result( __( 'Theme slug required.', 'vibe-ai' ) );
 		}
+		$refused = $this->theme_path_refusal( $positional[0] );
+		if ( null !== $refused ) {
+			return $this->error_result( $refused );
+		}
 		$theme = wp_get_theme( $positional[0] );
 		if ( ! $theme->exists() ) {
 			/* translators: %s: theme slug */
@@ -71,14 +75,45 @@ trait WPVibe_CLI_Theme {
 	// Write Handlers
 	// ------------------------------------------------------------------
 
+	/**
+	 * WordPress's own rules for switching themes, which switch_theme() doesn't check (WordPress.org review 11-17, #1624):
+	 * the switch_themes capability, and on multisite only a theme the network allows for this site.
+	 *
+	 * @param WP_Theme|null $theme The theme to switch to; null checks the capability alone.
+	 * @param string        $slug  Its slug, for the message.
+	 * @return array|null A refusal, or null when the switch may go ahead.
+	 */
+	private function theme_switch_refusal( $theme, $slug ) {
+		if ( ! current_user_can( 'switch_themes' ) ) {
+			return $this->error_result( __( 'You do not have permission to switch themes on this site.', 'vibe-ai' ) );
+		}
+		if ( $theme && is_multisite() && ! $theme->is_allowed() ) {
+			/* translators: %s: theme slug */
+			return $this->error_result( sprintf( __( 'Theme \'%s\' is not enabled for this site. On a multisite network, a network administrator enables it in Network Admin > Themes, or for this site in Network Admin > Sites > Edit > Themes.', 'vibe-ai' ), $slug ) );
+		}
+		return null;
+	}
+
 	private function handle_theme_activate( $positional, $flags ) {
 		if ( empty( $positional[0] ) ) {
 			return $this->error_result( __( 'Theme slug required.', 'vibe-ai' ) );
+		}
+		$refused = $this->draft_activation_refusal( $positional[0] );
+		if ( $refused ) {
+			return $refused;
+		}
+		$refused = $this->theme_path_refusal( $positional[0] );
+		if ( null !== $refused ) {
+			return $this->error_result( $refused );
 		}
 		$theme = wp_get_theme( $positional[0] );
 		if ( ! $theme->exists() ) {
 			/* translators: %s: theme slug */
 			return $this->error_result( sprintf( __( 'Theme \'%s\' not found.', 'vibe-ai' ), $positional[0] ) );
+		}
+		$refused = $this->theme_switch_refusal( $theme, $positional[0] );
+		if ( $refused ) {
+			return $refused;
 		}
 		switch_theme( $positional[0] );
 
@@ -107,9 +142,36 @@ trait WPVibe_CLI_Theme {
 	}
 
 
+	/** A draft is a working copy: once active, every draft operation refuses it and the site loses its compiled CSS. */
+	private function draft_activation_refusal( $slug ) {
+		$bare  = strtolower( rtrim( trim( (string) $slug ), '/\\' ) );
+		$draft = (string) get_option( 'wpvibe_draft_theme', '' );
+		$is_registered = '' !== $draft && strtolower( $draft ) === $bare;
+		if ( ! $is_registered && '-wpvibe-draft' !== substr( $bare, -13 ) ) {
+			return null;
+		}
+		$source = $is_registered ? (string) get_option( 'wpvibe_draft_source', '' ) : '';
+		if ( '' === $source ) {
+			$source = substr( rtrim( trim( (string) $slug ), '/\\' ), 0, -13 );
+		}
+		return $this->error_result(
+			sprintf(
+				/* translators: 1: draft theme folder, 2: theme the draft belongs to */
+				__( '\'%1$s\' is the WPVibe draft of \'%2$s\', a working copy rather than a theme, so it cannot be activated: an active draft is served without its compiled CSS and blocks every draft operation. Nothing was changed. To show the draft, use get_preview_url; to put it live, use publish_draft_theme once the user has previewed it and said to publish.', 'vibe-ai' ),
+				$slug,
+				$source
+			)
+		);
+	}
+
+
 	private function handle_theme_get( $positional, $flags ) {
 		if ( empty( $positional[0] ) ) {
 			return $this->error_result( __( 'Theme slug required. Usage: theme get <slug>', 'vibe-ai' ) );
+		}
+		$refused = $this->theme_path_refusal( $positional[0] );
+		if ( null !== $refused ) {
+			return $this->error_result( $refused );
 		}
 		$theme = wp_get_theme( $positional[0] );
 		if ( ! $theme->exists() ) {
@@ -134,11 +196,28 @@ trait WPVibe_CLI_Theme {
 	}
 
 
+	/** Undo a draft publish: the theme's backup archive goes back in place (WordPress.org review 11-17, #1624). */
+	private function handle_theme_restore_backup( $positional, $flags ) {
+		$slug   = (string) ( $positional[0] ?? '' );
+		$result = WPVibe_Draft_Lock::run( function () use ( $slug ) {
+			return WPVibe_Theme_Backup::restore( $slug );
+		} );
+		if ( is_wp_error( $result ) ) {
+			return $this->error_result( $result->get_error_message() );
+		}
+		return $this->success_result( array( 'message' => $result ) );
+	}
+
 	private function handle_theme_install( $positional, $flags, $confirm_write = false ) {
 		if ( empty( $positional[0] ) ) {
 			return $this->error_result( __( 'Theme slug required.', 'vibe-ai' ) );
 		}
 		$slug = sanitize_key( $positional[0] );
+		// --activate also switches themes, so it needs switch_themes before anything is downloaded.
+		$refused = empty( $flags['activate'] ) ? null : $this->theme_switch_refusal( null, $slug );
+		if ( $refused ) {
+			return $refused;
+		}
 
 		require_once ABSPATH . 'wp-admin/includes/file.php';
 		require_once ABSPATH . 'wp-admin/includes/misc.php';
@@ -244,6 +323,12 @@ trait WPVibe_CLI_Theme {
 		if ( ! empty( $flags['activate'] ) ) {
 			$theme      = $upgrader->theme_info();
 			$stylesheet = $theme ? $theme->get_stylesheet() : $slug;
+			$refused    = $this->theme_switch_refusal( $theme ? $theme : wp_get_theme( $stylesheet ), $stylesheet );
+			if ( $refused ) {
+				/* translators: 1: theme name, 2: why it was not activated */
+				$refused['stderr'] = sprintf( __( 'Installed %1$s, but did not activate it: %2$s', 'vibe-ai' ), $api->name, $refused['stderr'] );
+				return $refused;
+			}
 			switch_theme( $stylesheet );
 			$activated = ( get_stylesheet() === $stylesheet );
 			if ( ! $activated ) {
@@ -326,7 +411,7 @@ trait WPVibe_CLI_Theme {
 		} else {
 			foreach ( $positional as $slug ) {
 				$theme = wp_get_theme( $slug );
-				if ( ! $theme->exists() ) {
+				if ( null !== $this->theme_slug_refusal( $slug ) || ! $theme->exists() ) {
 					$skipped[] = array( 'name' => $slug, 'status' => 'error', 'reason' => 'not found' );
 				} elseif ( ! isset( $available[ $slug ] ) ) {
 					$skipped[] = array( 'name' => $slug, 'status' => 'skipped', 'reason' => 'no update available' );
@@ -475,6 +560,110 @@ trait WPVibe_CLI_Theme {
 	}
 
 
+	/** The registered draft is removed with its record by delete_draft_theme; deleting only the folder strands the record (#871). */
+	private function draft_delete_refusal( $slug ) {
+		$draft = (string) get_option( 'wpvibe_draft_theme', '' );
+		if ( '' === $draft ) {
+			return null;
+		}
+		$named = strtolower( $draft ) === strtolower( rtrim( trim( (string) $slug ), '/\\' ) );
+		// A path spelling (./x, x/., ../themes/x) reaches the same folder through delete_theme().
+		$folder = realpath( rtrim( get_theme_root( $draft ), '/\\' ) . '/' . $draft );
+		if ( ! $named && ( false === $folder || realpath( rtrim( get_theme_root(), '/\\' ) . '/' . trim( (string) $slug ) ) !== $folder ) ) {
+			return null;
+		}
+		return sprintf(
+			/* translators: 1: draft theme folder, 2: theme the draft belongs to */
+			__( '\'%1$s\' is the WPVibe draft of \'%2$s\', so it is not deleted here: deleting the folder alone leaves WPVibe pointing at a draft that no longer exists. Nothing was changed. To discard the draft and its unpublished edits, use delete_draft_theme.', 'vibe-ai' ),
+			$draft,
+			(string) get_option( 'wpvibe_draft_source', '' ) ?: substr( $draft, 0, -13 )
+		);
+	}
+
+	/** A theme slug is a folder name in the themes folder; a path (../x, ./x, a/b) reaches other folders through delete_theme() (#1394). */
+	private function theme_slug_refusal( $slug ) {
+		if ( WPVibe_Draft_Lock::valid_slug( $slug ) ) {
+			return null;
+		}
+		/* translators: %s: the slug as given */
+		return sprintf( __( '\'%s\' is not a theme folder name (it contains a slash, a backslash, or is . or ..), so it is refused. Nothing was changed. Use the folder name theme list shows.', 'vibe-ai' ), (string) $slug );
+	}
+
+	/** Like theme_slug_refusal(), but WordPress also lists themes one folder down (collection/theme), and those stay usable. */
+	private function theme_path_refusal( $slug ) {
+		$refusal = $this->theme_slug_refusal( $slug );
+		if ( null === $refusal ) {
+			return null;
+		}
+		$parts  = explode( '/', (string) $slug );
+		$listed = 2 === count( $parts ) && WPVibe_Draft_Lock::valid_slug( $parts[0] ) && WPVibe_Draft_Lock::valid_slug( $parts[1] )
+			&& array_key_exists( $slug, wp_get_themes( array( 'errors' => null ) ) );
+		return $listed ? null : $refusal;
+	}
+
+	/** On a case-insensitive disk another spelling finds the live theme, and deleting a symlinked folder empties what it points to. */
+	private function theme_folder_refusal( $slug ) {
+		// delete_theme() always works in the default themes folder.
+		$root = rtrim( get_theme_root(), '/\\' );
+		if ( is_link( $root . '/' . $slug ) ) {
+			/* translators: %s: theme slug */
+			return sprintf( __( '\'%s\' is a symbolic link, so it is refused: deleting it could remove the files of the folder it points to. Nothing was changed. Removing the link in the host\'s file manager or over SFTP leaves its target untouched.', 'vibe-ai' ), $slug );
+		}
+		$names = is_dir( $root ) ? scandir( $root ) : array( $slug );
+		if ( ! is_array( $names ) || ! in_array( $slug, $names, true ) ) {
+			/* translators: %s: the slug as given */
+			return sprintf( __( '\'%s\' is not the exact folder name of an installed theme, so it is refused. Nothing was changed. Use the slug exactly as theme list shows it.', 'vibe-ai' ), $slug );
+		}
+		$link = $this->theme_folder_link( $root . '/' . $slug );
+		if ( null === $link ) {
+			return null;
+		}
+		/* translators: 1: theme slug, 2: the link's path inside the theme folder */
+		return sprintf( __( '\'%1$s\' holds a symbolic link (%2$s), so it is refused: deleting the theme would remove the files the link points to. Nothing was changed. Removing the link in the host\'s file manager or over SFTP leaves its target untouched.', 'vibe-ai' ), $slug, $link );
+	}
+
+	/** The first symbolic link inside $dir, relative to it, found without following any: delete_theme() deletes through one. */
+	private function theme_folder_link( $dir, $rel = '' ) {
+		$names = scandir( $dir . $rel );
+		foreach ( is_array( $names ) ? $names : array() as $name ) {
+			if ( '.' === $name || '..' === $name ) {
+				continue;
+			}
+			$path = $rel . '/' . $name;
+			if ( is_link( $dir . $path ) ) {
+				return ltrim( $path, '/' );
+			}
+			$found = is_dir( $dir . $path ) ? $this->theme_folder_link( $dir, $path ) : null;
+			if ( null !== $found ) {
+				return $found;
+			}
+		}
+		return null;
+	}
+
+	/** Whether $slug's folder is the $active theme's, or holds it, however either is spelled or linked. */
+	private function theme_folder_is( $slug, $active ) {
+		if ( $slug === $active ) {
+			return true;
+		}
+		$folder = rtrim( get_theme_root(), '/\\' ) . '/' . $slug;
+		$live   = rtrim( get_theme_root( $active ), '/\\' ) . '/' . $active;
+		if ( ! file_exists( $folder ) || ! file_exists( $live ) ) {
+			return false;
+		}
+		$a    = stat( $folder );
+		$b    = stat( $live );
+		$same = $a['ino'] && $b['ino']
+			? $a['ino'] === $b['ino'] && $a['dev'] === $b['dev']
+			: 0 === strcasecmp( (string) realpath( $folder ), (string) realpath( $live ) );
+		if ( $same ) {
+			return true;
+		}
+		// A folder holding the live theme (collection/nested, or the target of a live symlink) deletes it too. Case-blind, so it fails safe.
+		$outer = realpath( $folder ) . DIRECTORY_SEPARATOR;
+		return 0 === strncasecmp( (string) realpath( $live ), $outer, strlen( $outer ) );
+	}
+
 	private function handle_theme_delete( $positional, $flags ) {
 		if ( empty( $positional[0] ) ) {
 			return $this->error_result( __( 'Theme slug required. Usage: theme delete <slug> [<slug>...]', 'vibe-ai' ) );
@@ -485,16 +674,31 @@ trait WPVibe_CLI_Theme {
 		$results = array();
 		$ok      = 0;
 		foreach ( $positional as $slug ) {
+			$draft_refusal = $this->draft_delete_refusal( $slug );
+			if ( null !== $draft_refusal ) {
+				$results[] = array( 'target' => $slug, 'status' => 'error', 'error' => $draft_refusal );
+				continue;
+			}
+			$slug_refusal = $this->theme_slug_refusal( $slug );
+			if ( null !== $slug_refusal ) {
+				$results[] = array( 'target' => $slug, 'status' => 'error', 'error' => $slug_refusal );
+				continue;
+			}
 			$theme = wp_get_theme( $slug );
 			if ( ! $theme->exists() ) {
 				$results[] = array( 'target' => $slug, 'status' => 'error', 'error' => 'not found' );
 				continue;
 			}
-			if ( get_stylesheet() === $slug ) {
+			$folder_refusal = $this->theme_folder_refusal( $slug );
+			if ( null !== $folder_refusal ) {
+				$results[] = array( 'target' => $slug, 'status' => 'error', 'error' => $folder_refusal );
+				continue;
+			}
+			if ( $this->theme_folder_is( $slug, get_stylesheet() ) ) {
 				$results[] = array( 'target' => $slug, 'status' => 'error', 'error' => __( 'cannot delete the active theme', 'vibe-ai' ) );
 				continue;
 			}
-			if ( get_template() === $slug ) {
+			if ( $this->theme_folder_is( $slug, get_template() ) ) {
 				$results[] = array( 'target' => $slug, 'status' => 'error', 'error' => __( 'cannot delete the parent of the active child theme', 'vibe-ai' ) );
 				continue;
 			}
@@ -542,6 +746,7 @@ trait WPVibe_CLI_Theme {
 		$results = array();
 		// A theme with no mods returns false, which (array) would turn into one bogus row.
 		foreach ( is_array( $mods ) ? $mods : array() as $key => $value ) {
+			$value     = self::mask_secrets( (string) $key, $value ); // As option get masks theme_mods_*.
 			$results[] = array(
 				'key'   => (string) $key,
 				'value' => is_scalar( $value ) ? (string) $value : wp_json_encode( $value ),
@@ -566,11 +771,11 @@ trait WPVibe_CLI_Theme {
 		if ( ! empty( $flags['all'] ) ) {
 			$mods = get_theme_mods();
 			foreach ( is_array( $mods ) ? $mods : array() as $key => $value ) {
-				$rows[] = array( 'key' => (string) $key, 'value' => $value );
+				$rows[] = array( 'key' => (string) $key, 'value' => self::mask_secrets( (string) $key, $value ) );
 			}
 		} else {
 			foreach ( $positional as $mod ) {
-				$rows[] = array( 'key' => (string) $mod, 'value' => get_theme_mod( (string) $mod, null ) );
+				$rows[] = array( 'key' => (string) $mod, 'value' => self::mask_secrets( (string) $mod, get_theme_mod( (string) $mod, null ) ) );
 			}
 		}
 		if ( isset( $flags['field'] ) ) {

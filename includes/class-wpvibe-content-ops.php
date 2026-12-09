@@ -18,6 +18,13 @@ class WPVibe_Content_Ops {
 	/** Post columns this tool is allowed to patch. Other columns are scalars or structural. */
 	const EDITABLE_POST_FIELDS = array( 'post_content', 'post_excerpt', 'post_title' );
 
+	/** Short names the AI sends for the editable post fields. */
+	const POST_FIELD_ALIASES = array(
+		'content' => 'post_content',
+		'excerpt' => 'post_excerpt',
+		'title'   => 'post_title',
+	);
+
 	// ------------------------------------------------------------------
 	// Normalization — ported from the MCP file tools' normalize.ts so a
 	// content edit applied via rest_api gets the same resilience to Claude's
@@ -128,7 +135,7 @@ class WPVibe_Content_Ops {
 	public function compute_replacement( $current, $old_content, $new_content, $replace_all = false, $whole_word = false, &$replaced = null ) {
 		$replaced = 0;
 		if ( ! is_string( $current ) ) {
-			return new WP_Error( 'not_text', __( 'Stored value is not editable as text (it is an array or object; content/edit only rewrites strings). For an option, change one key with run_wp_cli `option patch update <option> <key-path> <value>`, or replace the whole value with `option update <option> \'<json>\' --format=json`. For post meta, pass the whole structure as JSON so it is decoded and stored as an array: `post meta update <id> <key> \'<json>\'` (a flat scalar value would collapse the array; add --force for underscore-prefixed builder keys such as _elementor_data).', 'vibe-ai' ), WPVibe_Error_Contract::data( 'not_supported', false, array( 'status' => 422 ) ) );
+			return new WP_Error( 'not_text', __( 'Stored value is not editable as text (it is an array or object; content/edit only rewrites strings). For an option, change one key with run_wp_cli `option patch update <option> <key-path> <value>`, or replace the whole value with `option update <option> \'<json>\' --format=json`. For post meta, pass the whole structure as JSON with --format=json so it is stored as an array: `post meta update <id> <key> \'<json>\' --format=json` (a flat scalar value would collapse the array). For a page builder\'s layout, use that builder\'s save route instead.', 'vibe-ai' ), WPVibe_Error_Contract::data( 'not_supported', false, array( 'status' => 422 ) ) );
 		}
 
 		$old = self::desanitize( $old_content );
@@ -309,6 +316,64 @@ class WPVibe_Content_Ops {
 	 * @return WP_REST_Response|WP_Error
 	 */
 	public function edit( $type, $args, $old_content, $new_content, $replace_all = false, $whole_word = false ) {
+		return $this->edit_many( $type, $args, array( array( 'old_content' => $old_content, 'new_content' => $new_content, 'replace_all' => $replace_all, 'whole_word' => $whole_word ) ), false );
+	}
+
+	/**
+	 * Several edits to one target (issue #1397): applied in order to the value in
+	 * memory, each with edit()'s rules and against the result of the one before,
+	 * all or nothing, then one save (one revision for a post).
+	 *
+	 * @param string $type  post | meta | option
+	 * @param array  $args  Same shape as edit().
+	 * @param array  $edits List of {old_content, new_content, replace_all?, whole_word?}.
+	 * @return WP_REST_Response|WP_Error
+	 */
+	public function edit_batch( $type, $args, $edits ) {
+		return $this->edit_many( $type, $args, $edits, true );
+	}
+
+	/**
+	 * A WPForms form's JSON with its secret-named settings masked (a webhook token, a payment key), as content/search and
+	 * post get show it (#1917, #1964); db query masks the whole post_content of a form holding one (#1998). The stored text
+	 * comes back unchanged when nothing is masked. Decoded as objects, so the form's id-keyed field map and empty objects
+	 * keep their shape. A form that doesn't parse (a corrupted one) is masked whole: its secrets can't be told apart from
+	 * the rest.
+	 */
+	public static function masked_form_content( $content ) {
+		$data = json_decode( (string) $content );
+		if ( ! is_object( $data ) && ! is_array( $data ) ) {
+			return (string) WPVibe_CLI::mask_secrets( 'secret', (string) $content );
+		}
+		$masked = 0;
+		$data   = WPVibe_CLI::mask_secrets( '', $data, $masked );
+		return $masked ? (string) wp_json_encode( $data ) : (string) $content;
+	}
+
+	/**
+	 * A WPForms form is JSON in post_content that only WPForms' own save validates: a raw edit can leave it unparseable
+	 * and off the page, and would skip WPForms' MCP write switch (#1753). Reads stay open; writes go through its abilities.
+	 * This holds while WPForms is inactive too: its post type is then unregistered, and core lets anyone with
+	 * edit_others_posts edit the form, including its notification recipients.
+	 */
+	private static function wpforms_write_error( $type, $args ) {
+		$post_id = (int) ( $args['post_id'] ?? 0 );
+		if ( 'post' !== $type || $post_id <= 0 || 'wpforms' !== get_post_type( $post_id ) ) {
+			return null;
+		}
+		return new WP_Error(
+			'wpforms_form_write_refused',
+			__( 'Nothing was changed. A WPForms form is changed only through WPForms\' own abilities, because a direct edit of its stored JSON skips WPForms\' validation and can take the form off the page. Use discover_abilities for the wpforms/ abilities (update-field, add-field, update-form-settings). If one answers wpforms_writes_disabled, follow that error. If WPForms is inactive or this version has no such abilities, ask the user to activate or update WPForms, or make the change in the form builder. content/search can still read this form.', 'vibe-ai' ),
+			WPVibe_Error_Contract::data( 'security_gate', false, array( 'status' => 403, 'post_type' => 'wpforms' ) )
+		);
+	}
+
+	private function edit_many( $type, $args, $edits, $batch ) {
+		$args      = self::resolve_field_alias( $type, $args );
+		$form_stop = self::wpforms_write_error( $type, $args );
+		if ( $form_stop ) {
+			return $form_stop;
+		}
 		$current = $this->load( $type, $args );
 		if ( is_wp_error( $current ) ) {
 			return $current;
@@ -321,32 +386,18 @@ class WPVibe_Content_Ops {
 			return new WP_Error( 'serialized_value', __( 'This value is PHP-serialized; a text replace would corrupt it. A wp-cli `option` write also refuses serialized input, and a raw `post meta update` would double-serialize it, so neither is a safe fallback. If this is page-builder layout data (Beaver Builder, Bricks, Breakdance), load that builder\'s skill and use its WPVibe save endpoint, which round-trips serialization safely. Otherwise write it through the owning plugin\'s own settings UI or REST route, which serializes correctly.', 'vibe-ai' ), WPVibe_Error_Contract::data( 'not_supported', false, array( 'status' => 422 ) ) );
 		}
 
-		$replaced = 0;
-		$updated  = $this->compute_replacement( $current, $old_content, $new_content, (bool) $replace_all, (bool) $whole_word, $replaced );
-		if ( is_wp_error( $updated ) ) {
-			if ( is_string( $current ) && in_array( $updated->get_error_code(), array( 'no_match', 'multiple_matches' ), true ) ) {
-				$this->augment_match_error( $updated, $current, $old_content );
+		$updated = $current;
+		$applied = array();
+		foreach ( array_values( $edits ) as $i => $e ) {
+			$step = $this->apply_edit( $type, $args, $updated, $e['old_content'], $e['new_content'], ! empty( $e['replace_all'] ), ! empty( $e['whole_word'] ) );
+			if ( is_wp_error( $step ) ) {
+				return $batch ? self::name_edit_error( $step, $i, count( $edits ) ) : $step;
 			}
-			return $updated;
+			$updated   = $step['value'];
+			$applied[] = $step;
 		}
-
-		// A replace that breaks a JSON value (builder layouts like _elementor_data)
-		// would silently destroy the whole structure on save.
-		if ( in_array( $type, array( 'meta', 'option' ), true ) && $this->json_broken_by_edit( $current, $updated ) ) {
-			return new WP_Error(
-				'json_corrupted',
-				__( 'This value is JSON and the replacement would corrupt it (the result no longer parses). Inside JSON, quotes and slashes must stay escaped (\" and \/): take old_content verbatim from content/search and escape new_content the same way. No change was made.', 'vibe-ai' ),
-				WPVibe_Error_Contract::data( 'invalid_input', false, array( 'status' => 422 ) )
-			);
-		}
-
-		if ( 'post' === $type && 'post_content' === (string) ( $args['field'] ?? '' ) && $this->content_blocks_broken_by_edit( $current, $updated ) ) {
-			return new WP_Error(
-				'block_json_corrupted',
-				__( 'This edit would damage the block markup: after the replacement a block\'s JSON attributes no longer parse, or the `<!-- wp:` opening-delimiter prefix of a block is malformed (a dropped brace/space, a bad prefix, or an unbalanced closer). Inside a block comment (<!-- wp:... -->) the attribute JSON and the delimiter prefix must stay intact and escaped exactly as stored; take old_content verbatim from content/search and mirror its escaping in new_content. This checks block-attribute JSON and delimiter-prefix integrity; it does not verify that otherwise well-formed markup is semantically correct. No change was made.', 'vibe-ai' ),
-				WPVibe_Error_Contract::data( 'invalid_input', false, array( 'status' => 422 ) )
-			);
-		}
+		$replaced    = array_sum( array_column( $applied, 'replaced' ) );
+		$escaped_for = $batch ? null : $applied[0]['escaped_for'];
 
 		$stored = $this->store( $type, $args, $updated );
 		if ( is_wp_error( $stored ) ) {
@@ -361,7 +412,8 @@ class WPVibe_Content_Ops {
 
 		// Filters (kses, content_save_pre, security plugins) can silently mutate
 		// the write; report the bytes that actually landed, not what was sent.
-		$readback = $this->load( $type, $args );
+		// Meta is read back as stored: load() masks a secret-named key, and the bytes that landed are what count here.
+		$readback = 'meta' === $type ? get_post_meta( (int) $args['post_id'], (string) $args['key'], true ) : $this->load( $type, $args );
 		$verbatim = is_string( $readback ) ? ( $readback === $updated ) : null;
 		$stored_len = is_string( $readback ) ? strlen( $readback ) : strlen( $updated );
 
@@ -392,15 +444,105 @@ class WPVibe_Content_Ops {
 			'replaced' => $replaced,
 			'bytes'    => $stored_len,
 		);
-		if ( 'whitespace' === $this->last_match_mode ) {
+		if ( $batch ) {
+			$response['edits'] = array_map( static function ( $a ) {
+				return array_filter( array(
+					'replaced'    => $a['replaced'],
+					'match_mode'  => $a['whitespace'] ? 'whitespace_lenient' : null,
+					'escaped_for' => $a['escaped_for'],
+				), static function ( $v ) { return null !== $v; } );
+			}, $applied );
+			$notes = array();
+			if ( in_array( true, array_column( $applied, 'whitespace' ), true ) ) {
+				$notes[] = __( 'Some edits matched only after allowing whitespace differences (match_mode in edits); verify the result reads as intended.', 'vibe-ai' );
+			}
+			if ( array_filter( array_column( $applied, 'escaped_for' ) ) ) {
+				$notes[] = __( 'Some edits sat inside a JSON value or block-comment attributes and were escaped for it (escaped_for in edits); the stored value still parses.', 'vibe-ai' );
+			}
+			$response['message'] = trim( sprintf(
+				/* translators: %d: number of edits */
+				_n( 'Content updated successfully: %d edit in one save.', 'Content updated successfully: %d edits in one save.', count( $applied ), 'vibe-ai' ),
+				count( $applied )
+			) . ' ' . implode( ' ', $notes ) );
+		} elseif ( $applied[0]['whitespace'] ) {
 			$response['match_mode'] = 'whitespace_lenient';
 			$response['message']   .= ' ' . __( 'old_content matched only after allowing whitespace differences; verify the result reads as intended.', 'vibe-ai' );
+		}
+		if ( null !== $escaped_for ) {
+			$response['escaped_for'] = $escaped_for;
+			$response['message']    .= ' ' . ( 'json' === $escaped_for
+				? __( 'The text sits inside a JSON value, so it was JSON-escaped (quotes, backslashes, newlines) before writing; the stored JSON still parses and decodes to the text you sent.', 'vibe-ai' )
+				: __( 'The text sits inside block-comment attributes, so it was escaped the way WordPress serializes block attributes (\\u0022 for quotes, \\u002d\\u002d for --) before writing; the block still parses and its attribute decodes to the text you sent.', 'vibe-ai' ) );
+		}
+		$revisions_off = 'option' === $type ? '' : WPVibe_Revision_Guard::revisions_off_note( array( (int) ( $args['post_id'] ?? 0 ) ) );
+		if ( '' !== $revisions_off ) {
+			$response['revisions_off'] = $revisions_off;
 		}
 		if ( false === $verbatim ) {
 			$response['stored_verbatim'] = false;
 			$response['message']         = __( 'Content updated, but the site modified the saved value (a filter such as kses or a security plugin altered it). Your copy of this value is now stale; re-read it with content/search before making further edits.', 'vibe-ai' );
 		}
 		return rest_ensure_response( $response );
+	}
+
+	/** A batch edit's error keeps its code and data, and says which edit failed and that nothing was saved. */
+	private static function name_edit_error( $error, $index, $total ) {
+		$data = $error->get_error_data();
+		$data = is_array( $data ) ? $data : array();
+		$data['edit_index'] = $index;
+		return new WP_Error( $error->get_error_code(), sprintf(
+			/* translators: 1: 1-based edit number 2: number of edits 3: 0-based index 4: the edit's own error message */
+			__( 'Edit %1$d of %2$d (edits[%3$d]) failed, so nothing was saved: %4$s', 'vibe-ai' ),
+			$index + 1,
+			$total,
+			$index,
+			$error->get_error_message()
+		), $data );
+	}
+
+	/**
+	 * One edit against $current, with no save: the match rules, the escaped retry
+	 * for JSON and block attributes, and the corruption check.
+	 *
+	 * @return array|WP_Error {value, replaced, escaped_for, whitespace}
+	 */
+	private function apply_edit( $type, $args, $current, $old_content, $new_content, $replace_all, $whole_word ) {
+		$this->last_match_mode = null;
+		$replaced = 0;
+		$updated  = $this->compute_replacement( $current, $old_content, $new_content, (bool) $replace_all, (bool) $whole_word, $replaced );
+
+		// Text inside a JSON value or block-comment attributes must be escaped
+		// for that context. When the raw edit misses or would corrupt the value,
+		// retry once with the escaped form; the same corruption check decides.
+		$context     = $this->escape_context( $type, $args, $current );
+		$escaped_for = null;
+		if ( is_wp_error( $updated ) ) {
+			if ( null !== $context && 'no_match' === $updated->get_error_code() ) {
+				$retry = $this->escaped_retry( $context, $type, $args, $current, $old_content, $new_content, (bool) $replace_all, (bool) $whole_word, true );
+				if ( null !== $retry ) {
+					list( $updated, $replaced ) = $retry;
+					$escaped_for = $context;
+				}
+			}
+		}
+		if ( is_wp_error( $updated ) ) {
+			if ( is_string( $current ) && in_array( $updated->get_error_code(), array( 'no_match', 'multiple_matches' ), true ) ) {
+				$this->augment_match_error( $updated, $current, $old_content );
+			}
+			return $updated;
+		}
+
+		$corrupted = $this->corruption_error( $type, $args, $current, $updated );
+		if ( null !== $corrupted ) {
+			$retry = null === $context || null !== $escaped_for ? null : $this->escaped_retry( $context, $type, $args, $current, $old_content, $new_content, (bool) $replace_all, (bool) $whole_word, false );
+			if ( null === $retry ) {
+				return $corrupted;
+			}
+			list( $updated, $replaced ) = $retry;
+			$escaped_for = $context;
+		}
+
+		return array( 'value' => $updated, 'replaced' => $replaced, 'escaped_for' => $escaped_for, 'whitespace' => 'whitespace' === $this->last_match_mode );
 	}
 
 	/**
@@ -416,24 +558,57 @@ class WPVibe_Content_Ops {
 			return new WP_Error( 'empty_pattern', __( 'Search pattern cannot be empty.', 'vibe-ai' ), WPVibe_Error_Contract::data( 'invalid_input', false, array( 'status' => 400 ) ) );
 		}
 
+		$args    = self::resolve_field_alias( $type, $args );
 		$current = $this->load( $type, $args );
+		// A meta key the post doesn't have simply holds no matches, and says so (#1063).
+		$meta_missing = is_wp_error( $current ) && 'meta_not_found' === $current->get_error_code();
+		if ( $meta_missing ) {
+			$current = '';
+		}
 		if ( is_wp_error( $current ) ) {
 			return $current;
 		}
-		if ( ! is_string( $current ) ) {
-			return new WP_Error( 'not_text', __( 'Stored value is not searchable as text (it is an array or object).', 'vibe-ai' ), WPVibe_Error_Contract::data( 'not_supported', false, array( 'status' => 422 ) ) );
+		// Arrays/objects are searched as their JSON text (read-only; edit still refuses them).
+		$stored_text = is_string( $current );
+		if ( ! $stored_text ) {
+			$current = wp_json_encode( $current, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+			if ( false === $current ) {
+				return new WP_Error( 'not_text', __( 'Stored value is not searchable as text (it could not be encoded as JSON).', 'vibe-ai' ), WPVibe_Error_Contract::data( 'not_supported', false, array( 'status' => 422 ) ) );
+			}
 		}
 
 		$result = $this->find_matches( $current, $pattern, (bool) $case_sensitive, max( 1, (int) $max_results ) );
+		$mode   = null;
+		// JSON meta stored with \uXXXX escapes (Elementor's _elementor_data) holds the text escaped, so a
+		// miss retries with the pattern escaped the same way, as edit() does (#1063). Case folding can't
+		// reach escaped non-ASCII letters (\u017b vs \u017c), so a case-insensitive retry folds ASCII only.
+		if ( ! $result['matches'] && $stored_text && 'json' === $this->escape_context( $type, $args, $current ) ) {
+			$escaped = self::escape_for_context( 'json', self::desanitize( (string) $pattern ), $current );
+			if ( null !== $escaped && $escaped !== self::desanitize( (string) $pattern ) ) {
+				$retry = $this->find_matches( $current, $escaped, (bool) $case_sensitive, max( 1, (int) $max_results ) );
+				if ( $retry['matches'] ) {
+					$result = $retry;
+					$mode   = 'json_escaped';
+				}
+			}
+		}
 
-		return rest_ensure_response( array(
+		$response = array(
 			'target'        => $this->target_label( $type, $args ),
 			'pattern'       => $pattern,
 			'matches'       => $result['matches'],
 			'total_matches' => count( $result['matches'] ),
 			'total_lines'   => $result['total_lines'],
 			'truncated'     => $result['truncated'],
-		) );
+		);
+		if ( $mode ) {
+			// content/edit takes the plain text; it escapes old and new content to match on its own.
+			$response['match_mode'] = $mode;
+		}
+		if ( $meta_missing ) {
+			$response['meta_key_missing'] = true;
+		}
+		return rest_ensure_response( $response );
 	}
 
 	// ------------------------------------------------------------------
@@ -573,6 +748,21 @@ class WPVibe_Content_Ops {
 	// Internal: load / store / labels.
 	// ------------------------------------------------------------------
 
+	/**
+	 * Map a short post field name (content/title/excerpt) to its column. A meta key is unslashed once, since
+	 * update_post_meta() unslashes the key it writes: every check and read then sees that key (#1621), and store()
+	 * slashes it back for the write.
+	 */
+	private static function resolve_field_alias( $type, $args ) {
+		if ( 'post' === $type && isset( self::POST_FIELD_ALIASES[ (string) ( $args['field'] ?? '' ) ] ) ) {
+			$args['field'] = self::POST_FIELD_ALIASES[ (string) $args['field'] ];
+		}
+		if ( 'meta' === $type && isset( $args['key'] ) ) {
+			$args['key'] = wp_unslash( (string) $args['key'] );
+		}
+		return $args;
+	}
+
 	/** @return mixed|WP_Error Current stored value, or an error. */
 	private function load( $type, $args ) {
 		switch ( $type ) {
@@ -583,10 +773,18 @@ class WPVibe_Content_Ops {
 					/* translators: %s: comma-separated field list */
 					return new WP_Error( 'bad_field', sprintf( __( 'field must be one of: %s', 'vibe-ai' ), implode( ', ', self::EDITABLE_POST_FIELDS ) ), WPVibe_Error_Contract::data( 'invalid_input', false, array( 'status' => 400 ) ) );
 				}
-				if ( ! get_post( $post_id ) ) {
+				$post = get_post( $post_id );
+				if ( ! $post ) {
 					return new WP_Error( 'not_found', __( 'Post not found.', 'vibe-ai' ), WPVibe_Error_Contract::data( 'not_found', false, array( 'status' => 404 ) ) );
 				}
-				return (string) get_post_field( $field, $post_id, 'raw' );
+				$value = (string) get_post_field( $field, $post_id, 'raw' );
+				// Search and edit see a Customizer draft as post get shows it (#1781), and a WPForms form's or form template's
+				// JSON as db query shows its row (#1917, #2022); edit refuses every form write before this (wpforms_write_error),
+				// and store() refuses a template's masked text back.
+				if ( WPVibe_CLI::holds_form_json( $post ) && 'post_content' === $field ) {
+					return self::masked_form_content( $value );
+				}
+				return 'customize_changeset' === get_post_type( $post_id ) ? WPVibe_CLI::mask_changeset_content( $value ) : $value;
 
 			case 'meta':
 				$post_id = (int) ( $args['post_id'] ?? 0 );
@@ -599,14 +797,17 @@ class WPVibe_Content_Ops {
 				}
 				// edit_post is post-level; protected/registered meta keys carry their
 				// own auth boundary (protected-meta rule + auth_callback) that direct
-				// get_post_meta() bypasses. edit_post_meta maps both via map_meta_cap.
-				if ( ! current_user_can( 'edit_post_meta', $post_id, $key ) && ! $this->admin_meta_override( $post_id, $key ) ) {
+				// get_post_meta() bypasses. edit_post_meta maps both via map_meta_cap,
+				// with no override for any role (WordPress.org review 11-17, #1624) except
+				// ACF's own guard for its administrators (can_post_meta, #1751).
+				if ( ! self::can_post_meta( 'edit_post_meta', $post_id, $key ) ) {
 					return $this->meta_forbidden_error( $post_id, $key );
 				}
 				if ( ! metadata_exists( 'post', $post_id, $key ) ) {
 					return new WP_Error( 'meta_not_found', __( 'Meta key not found on this post.', 'vibe-ai' ), WPVibe_Error_Contract::data( 'not_found', false, array( 'status' => 404 ) ) );
 				}
-				return get_post_meta( $post_id, $key, true );
+				// Search and edit see what post meta get shows (#1746, #1931): a secret-named key masked, layouts as stored.
+				return WPVibe_CLI::meta_read_value( $key, get_post_meta( $post_id, $key, true ) );
 
 			case 'option':
 				$name     = (string) ( $args['name'] ?? '' );
@@ -622,33 +823,11 @@ class WPVibe_Content_Ops {
 				if ( $sentinel === $value ) {
 					return new WP_Error( 'option_not_found', __( 'Option not found.', 'vibe-ai' ), WPVibe_Error_Contract::data( 'not_found', false, array( 'status' => 404 ) ) );
 				}
-				return $value;
+				return WPVibe_CLI::mask_secrets( $name, $value ); // Search and edit see what option get shows (#1624).
 
 			default:
 				return new WP_Error( 'bad_target', __( 'target_type must be post, meta, or option.', 'vibe-ai' ), WPVibe_Error_Contract::data( 'not_supported', false, array( 'status' => 400 ) ) );
 		}
-	}
-
-	/**
-	 * edit_post_meta maps through edit_post, so CPT capability mappings fail it
-	 * even for admins, and core denies every underscore-prefixed key to every
-	 * role. Administrators get both back here, matching what `post meta update
-	 * --force` already grants them. The override never applies to keys
-	 * registered with an auth_callback (the owning plugin's own answer stands)
-	 * or post types whose edit_posts cap is an explicit do_not_allow.
-	 */
-	private function admin_meta_override( $post_id, $key ) {
-		if ( ! current_user_can( 'manage_options' ) ) {
-			return false;
-		}
-		if ( $this->meta_has_auth_callback( $post_id, $key ) ) {
-			return false;
-		}
-		$pt_obj = get_post_type_object( get_post_type( $post_id ) );
-		if ( ! $pt_obj || 'do_not_allow' === $pt_obj->cap->edit_posts ) {
-			return false;
-		}
-		return true;
 	}
 
 	/**
@@ -754,6 +933,124 @@ class WPVibe_Content_Ops {
 		return null === json_decode( $updated );
 	}
 
+	/** The json_corrupted / block_json_corrupted refusal for this edit, or null when the result is intact. */
+	private function corruption_error( $type, $args, $current, $updated ) {
+		// A replace that breaks a JSON value (builder layouts like _elementor_data)
+		// would silently destroy the whole structure on save.
+		if ( in_array( $type, array( 'meta', 'option' ), true ) && $this->json_broken_by_edit( $current, $updated ) ) {
+			return new WP_Error(
+				'json_corrupted',
+				__( 'This value is JSON and the replacement would corrupt it (the result no longer parses), even after JSON-escaping new_content. Inside JSON, quotes and slashes must stay escaped (\" and \/): take old_content verbatim from content/search and replace only text inside a string value. No change was made.', 'vibe-ai' ),
+				WPVibe_Error_Contract::data( 'invalid_input', false, array( 'status' => 422 ) )
+			);
+		}
+
+		if ( 'post' === $type && 'post_content' === (string) ( $args['field'] ?? '' ) && $this->content_blocks_broken_by_edit( $current, $updated ) ) {
+			return new WP_Error(
+				'block_json_corrupted',
+				__( 'This edit would damage the block markup: after the replacement a block\'s JSON attributes no longer parse, or the `<!-- wp:` opening-delimiter prefix of a block is malformed (a dropped brace/space, a bad prefix, or an unbalanced closer). Inside a block comment (<!-- wp:... -->) the attribute JSON and the delimiter prefix must stay intact and escaped exactly as stored; take old_content verbatim from content/search and mirror its escaping in new_content. This checks block-attribute JSON and delimiter-prefix integrity; it does not verify that otherwise well-formed markup is semantically correct. No change was made.', 'vibe-ai' ),
+				WPVibe_Error_Contract::data( 'invalid_input', false, array( 'status' => 422 ) )
+			);
+		}
+		return null;
+	}
+
+	/** 'json' for a JSON meta/option value, 'block' for block-markup post_content, else null. */
+	private function escape_context( $type, $args, $current ) {
+		if ( ! is_string( $current ) ) {
+			return null;
+		}
+		if ( in_array( $type, array( 'meta', 'option' ), true ) ) {
+			$trimmed = ltrim( $current );
+			if ( '' !== $trimmed && ( '[' === $trimmed[0] || '{' === $trimmed[0] ) && null !== json_decode( $current ) ) {
+				return 'json';
+			}
+			return null;
+		}
+		if ( 'post' === $type && 'post_content' === (string) ( $args['field'] ?? '' ) && preg_match( '/<!--\s+wp:/', $current ) ) {
+			return 'block';
+		}
+		return null;
+	}
+
+	/**
+	 * Escape text as the inside of a JSON string for the given context. JSON
+	 * mirrors the stored value's slash/unicode style; block matches core's
+	 * serialize_block_attributes(). Null when the text cannot be encoded.
+	 */
+	private static function escape_for_context( $context, $text, $current ) {
+		if ( 'block' === $context ) {
+			$enc = json_encode( (string) $text, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+			if ( false === $enc ) {
+				return null;
+			}
+			return str_replace(
+				array( '--', '<', '>', '&', '\\"' ),
+				array( '\\u002d\\u002d', '\\u003c', '\\u003e', '\\u0026', '\\u0022' ),
+				substr( $enc, 1, -1 )
+			);
+		}
+		$flags = 0;
+		if ( false === strpos( $current, '\\/' ) && false !== strpos( $current, '/' ) ) {
+			$flags |= JSON_UNESCAPED_SLASHES;
+		}
+		if ( preg_match( '/[\x80-\xff]/', $current ) ) {
+			$flags |= JSON_UNESCAPED_UNICODE;
+		}
+		$enc = json_encode( (string) $text, $flags );
+		return false === $enc ? null : substr( $enc, 1, -1 );
+	}
+
+	/**
+	 * One retry with new_content (and, after a miss, old_content) escaped for
+	 * its context. Returns array( updated, replaced ) when the escaped edit
+	 * applies and passes the same corruption check, else null.
+	 */
+	private function escaped_retry( $context, $type, $args, $current, $old_content, $new_content, $replace_all, $whole_word, $escape_old ) {
+		$old     = self::desanitize( (string) $old_content );
+		$new     = self::strip_trailing_whitespace( self::desanitize( (string) $new_content ) );
+		$esc_new = self::escape_for_context( $context, $new, $current );
+		$esc_old = $escape_old ? self::escape_for_context( $context, $old, $current ) : $old;
+		if ( null === $esc_new || null === $esc_old || ( $esc_new === $new && $esc_old === $old ) ) {
+			return null;
+		}
+		if ( $escape_old && $esc_old === $old ) {
+			return null; // Escaping old changes nothing; the miss stands.
+		}
+
+		// In block markup, escaped text belongs only inside a block's opening
+		// comment; if any match lies in HTML, the escapes would show on the page.
+		if ( 'block' === $context ) {
+			$hits = preg_match_all( '/' . self::match_lenient_pattern( $esc_old ) . '/u', $current, $m, PREG_OFFSET_CAPTURE );
+			if ( ! $hits ) {
+				return null;
+			}
+			preg_match_all( '/<!--\s+wp:.*?-->/s', $current, $d, PREG_OFFSET_CAPTURE );
+			foreach ( $m[0] as $hit ) {
+				$start  = $hit[1];
+				$end    = $start + strlen( $hit[0] );
+				$inside = false;
+				foreach ( $d[0] as $delim ) {
+					if ( $start >= $delim[1] && $end <= $delim[1] + strlen( $delim[0] ) ) {
+						$inside = true;
+						break;
+					}
+				}
+				if ( ! $inside ) {
+					return null;
+				}
+			}
+		}
+
+		$this->last_match_mode = null;
+		$replaced = 0;
+		$updated  = $this->compute_replacement( $current, $esc_old, $esc_new, $replace_all, $whole_word, $replaced );
+		if ( is_wp_error( $updated ) || null !== $this->corruption_error( $type, $args, $current, $updated ) ) {
+			return null;
+		}
+		return array( $updated, $replaced );
+	}
+
 	/**
 	 * Elementor renders layout from _elementor_data but styles from cached CSS;
 	 * a data edit without a cache purge can leave the page visually stale.
@@ -817,12 +1114,109 @@ class WPVibe_Content_Ops {
 		}
 	}
 
+	// Under each name core's map_meta_cap() applies; register_meta() with an object_subtype (Elementor's _elementor_data) uses `_for_`.
 	private function meta_has_auth_callback( $post_id, $key ) {
-		if ( has_filter( "auth_post_meta_{$key}" ) ) {
+		if ( self::hook_has_owner_auth( "auth_post_meta_{$key}" ) ) {
 			return true;
 		}
 		$post_type = get_post_type( $post_id );
-		return $post_type && has_filter( "auth_post_{$post_type}_meta_{$key}" );
+		return $post_type && ( self::hook_has_owner_auth( "auth_post_meta_{$key}_for_{$post_type}" ) || self::hook_has_owner_auth( "auth_post_{$post_type}_meta_{$key}" ) );
+	}
+
+	/**
+	 * current_user_can() for a post meta capability (edit_post_meta, add_post_meta or delete_post_meta), with one
+	 * exception for ACF (#1751). ACF 6.8.11 adds do_not_allow to these capabilities for every key that holds an ACF
+	 * field's value, whoever the user, so meta writers outside ACF's own save (core's Custom Fields box, XML-RPC) can't
+	 * set fields ACF doesn't show that user. For an account with ACF's own admin capability (acf_get_setting(
+	 * 'capability'), manage_options by default) and unfiltered_html, which sees and edits every field group, WordPress
+	 * is asked again with only ACF's filter unhooked for that one check, and it is hooked again after. Every other
+	 * refusal still stands: edit rights on the post, an owner's auth filter, any other map_meta_cap or user_has_cap
+	 * filter. Every other account gets ACF's answer.
+	 *
+	 * @param string $cap 'edit_post_meta', 'add_post_meta' or 'delete_post_meta'.
+	 */
+	public static function can_post_meta( $cap, $post_id, $key ) {
+		$post_id = (int) $post_id;
+		$key     = (string) $key;
+		if ( current_user_can( $cap, $post_id, $key ) ) {
+			return true;
+		}
+		if ( ! self::acf_guards_meta_key( $post_id, $key ) || ! self::acf_admin_can_write() || self::acf_field_saves_elsewhere( $post_id, $key ) ) {
+			return false;
+		}
+		$priority = has_filter( 'map_meta_cap', 'acf_map_post_meta_caps' );
+		if ( ! is_int( $priority ) ) {
+			return false;
+		}
+		remove_filter( 'map_meta_cap', 'acf_map_post_meta_caps', $priority );
+		try {
+			return current_user_can( $cap, $post_id, $key );
+		} finally {
+			add_filter( 'map_meta_cap', 'acf_map_post_meta_caps', $priority, 4 );
+		}
+	}
+
+	/**
+	 * Whether the ACF field behind this key keeps its value somewhere besides this meta row: a taxonomy field with Save
+	 * Terms or Load Terms reads and writes the post's terms, so a meta write would report success and change nothing.
+	 */
+	public static function acf_field_saves_elsewhere( $post_id, $key ) {
+		if ( ! function_exists( 'acf_get_field' ) ) {
+			return false;
+		}
+		$reference = (string) get_post_meta( (int) $post_id, '_' . $key, true );
+		$field     = 0 === strpos( $reference, 'field_' ) ? acf_get_field( $reference ) : null;
+		return is_array( $field ) && 'taxonomy' === ( $field['type'] ?? '' ) && ( ! empty( $field['save_terms'] ) || ! empty( $field['load_terms'] ) );
+	}
+
+	/** Whether ACF 6.8.11's map_meta_cap guard refuses this post meta key: an ACF field's, not protected, not registered. */
+	public static function acf_guards_meta_key( $post_id, $key ) {
+		if ( ! function_exists( 'acf_map_post_meta_caps' ) || ! function_exists( '_acf_is_field_meta_key' ) || false === has_filter( 'map_meta_cap', 'acf_map_post_meta_caps' ) ) {
+			return false;
+		}
+		$post_type = (string) get_post_type( (int) $post_id );
+		if ( is_protected_meta( (string) $key, 'post' ) || registered_meta_key_exists( 'post', (string) $key, $post_type ) || registered_meta_key_exists( 'post', (string) $key ) ) {
+			return false;
+		}
+		return (bool) _acf_is_field_meta_key( (int) $post_id, (string) $key );
+	}
+
+	/** ACF's admin capability plus unfiltered_html: the accounts that may write an ACF field outside ACF's own save. */
+	private static function acf_admin_can_write() {
+		$capability = function_exists( 'acf_get_setting' ) ? (string) acf_get_setting( 'capability' ) : '';
+		return current_user_can( '' !== $capability ? $capability : 'manage_options' ) && current_user_can( 'unfiltered_html' );
+	}
+
+	/** The refusal's note for an ACF field this account may not write outside ACF. */
+	public static function acf_refusal_note() {
+		return __( 'Advanced Custom Fields 6.8.11 and later (and Secure Custom Fields) refuse direct changes to their fields outside ACF\'s own save, for every role. Through WPVibe only an account with ACF\'s admin capability and unfiltered_html can change one (on a single site an Administrator; on multisite a Super Admin), and never a taxonomy field that saves to the post\'s terms. Otherwise ask the user to make the change in the post\'s editor in wp-admin, where ACF saves its own fields, repeater and flexible-content rows included. Do not write the field through the REST acf object (one row sent replaces a whole repeater) or fall back to raw SQL.', 'vibe-ai' );
+	}
+
+	/**
+	 * Whether a meta auth hook carries a check the owning plugin supplied. When a plugin registers a key with no
+	 * auth_callback, core's register_meta() hooks '__return_false' (protected key) or '__return_true' itself (Yoast SEO
+	 * registers its _yoast_wpseo_* keys that way): that is core's default, not the owner's answer (#1624). Shared by
+	 * content/edit and the CLI meta commands.
+	 */
+	public static function hook_has_owner_auth( $hook ) {
+		if ( ! has_filter( $hook ) ) {
+			return false;
+		}
+		global $wp_filter;
+		$hooked   = isset( $wp_filter[ $hook ] ) ? $wp_filter[ $hook ] : null;
+		$priority = is_object( $hooked ) && isset( $hooked->callbacks ) ? $hooked->callbacks : ( is_array( $hooked ) ? $hooked : null );
+		if ( ! is_array( $priority ) ) {
+			return true; // Hooked, but out of sight: count it as the owner's check.
+		}
+		foreach ( $priority as $callbacks ) {
+			foreach ( (array) $callbacks as $callback ) {
+				$function = is_array( $callback ) && array_key_exists( 'function', $callback ) ? $callback['function'] : $callback;
+				if ( ! in_array( $function, array( '__return_false', '__return_true' ), true ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
 	}
 
 	private function meta_forbidden_error( $post_id, $key ) {
@@ -833,11 +1227,21 @@ class WPVibe_Content_Ops {
 				WPVibe_Error_Contract::data( 'meta_protected', false, array( 'status' => 403, 'protected' => true ) )
 			);
 		}
-		if ( is_protected_meta( $key, 'post' ) && ! current_user_can( 'manage_options' ) ) {
+		if ( is_protected_meta( $key, 'post' ) ) {
+			$fallback = current_user_can( 'manage_options' )
+				? __( 'If that plugin has no such path, `post meta get <id> <key>` reads it and `post meta update <id> <key> <value> --force` writes the whole new value.', 'vibe-ai' )
+				: __( 'If that plugin has no such path, this needs an Administrator connection (for `post meta update --force`): run remove_site for this site, then ask the user to run connect_site and approve it while logged in as an Administrator (connect_site alone keeps the same login).', 'vibe-ai' );
 			return new WP_Error(
 				'meta_forbidden',
-				__( 'This meta key is protected (underscore-prefixed). WPVibe lets Administrator accounts read and edit protected keys here, but the connected account is not an Administrator. Read it with WP-CLI "post meta list"; to write it, use the write path of the plugin that owns the key (an ability or its REST namespace) or reconnect with an Administrator account. Do not fall back to raw SQL.', 'vibe-ai' ),
+				__( 'This meta key is protected (underscore-prefixed). content/edit and content/search reach a protected key only where the plugin that owns the key allows it: WordPress\'s edit_post_meta check, the same for every role, Administrators included. For Elementor layout data on Elementor older than 3.27, use elementor/save-page. Otherwise read and write it through the plugin that owns the key (an ability via discover_abilities, or its REST namespace).', 'vibe-ai' ) . ' ' . $fallback . ' ' . __( 'Do not fall back to raw SQL.', 'vibe-ai' ),
 				WPVibe_Error_Contract::data( 'meta_protected', false, array( 'status' => 403, 'protected' => true ) )
+			);
+		}
+		if ( self::acf_guards_meta_key( $post_id, $key ) && current_user_can( 'edit_post', (int) $post_id ) ) {
+			return new WP_Error(
+				'meta_forbidden',
+				self::acf_refusal_note(),
+				WPVibe_Error_Contract::data( 'capability_cpt_mapping', false, array( 'status' => 403, 'protected' => false ) )
 			);
 		}
 		return new WP_Error(
@@ -856,6 +1260,21 @@ class WPVibe_Content_Ops {
 	private function store( $type, $args, $updated ) {
 		switch ( $type ) {
 			case 'post':
+				$code_post = WPVibe_Code_Snippet::code_post_write_error( '', (int) $args['post_id'] );
+				if ( $code_post ) {
+					return $code_post;
+				}
+				// load() masked a Customizer draft's secrets, or a form template's; an edit still carrying the mask would store
+				// it over them (#1781, #2022).
+				$masked_by_load = 'customize_changeset' === get_post_type( (int) $args['post_id'] )
+					|| ( 'post_content' === $args['field'] && WPVibe_CLI::holds_form_json( get_post( (int) $args['post_id'] ) ) );
+				if ( $masked_by_load && WPVibe_CLI::holds_secret_mask( $updated ) ) {
+					return new WP_Error( 'secret_masked', WPVibe_CLI::secret_mask_meta_refusal( (string) $args['field'] ), WPVibe_Error_Contract::data( 'security_gate', false, array( 'status' => 403 ) ) );
+				}
+				$stripped = self::kses_strip_error( $args['field'], $updated );
+				if ( $stripped ) {
+					return $stripped;
+				}
 				// wp_update_post expects slashed data; it unslashes internally.
 				$res = wp_update_post( self::keep_page_template( array(
 					'ID'           => (int) $args['post_id'],
@@ -872,12 +1291,21 @@ class WPVibe_Content_Ops {
 			case 'meta':
 				$post_id = (int) $args['post_id'];
 				$key     = (string) $args['key'];
+				$code_post = WPVibe_Code_Snippet::code_post_write_error( '', $post_id );
+				if ( $code_post ) {
+					return $code_post;
+				}
 				// Same meta-level auth boundary as load(); edit_post alone is not it.
-				if ( ! current_user_can( 'edit_post_meta', $post_id, $key ) && ! $this->admin_meta_override( $post_id, $key ) ) {
+				if ( ! self::can_post_meta( 'edit_post_meta', $post_id, $key ) ) {
 					return $this->meta_forbidden_error( $post_id, $key );
 				}
-				// update_metadata unslashes; slash to preserve backslashes.
-				$ok = update_post_meta( $post_id, $key, wp_slash( $updated ) );
+				// load() masked a secret-named key; an edit still carrying the mask would store it over the secret (#1931).
+				$raw = get_post_meta( $post_id, $key, true );
+				if ( WPVibe_CLI::meta_read_value( $key, $raw ) !== $raw && WPVibe_CLI::holds_secret_mask( $updated ) ) {
+					return new WP_Error( 'secret_masked', WPVibe_CLI::secret_mask_meta_refusal( $key ), WPVibe_Error_Contract::data( 'security_gate', false, array( 'status' => 403 ) ) );
+				}
+				// update_metadata unslashes the key and the value; slash both so the write lands on the key checked above.
+				$ok = update_post_meta( $post_id, wp_slash( $key ), wp_slash( $updated ) );
 				if ( false === $ok && (string) get_post_meta( $post_id, $key, true ) !== (string) $updated ) {
 					return new WP_Error( 'update_failed', __( 'Failed to update the meta value.', 'vibe-ai' ), WPVibe_Error_Contract::data( 'wp_core', false, array( 'status' => 500 ) ) );
 				}
@@ -887,6 +1315,10 @@ class WPVibe_Content_Ops {
 				$blocked = self::blocked_option_error( (string) $args['name'], true );
 				if ( $blocked ) {
 					return $blocked;
+				}
+				// load() masked any secret in the value; an edit that still carries the mask would store it over the secret.
+				if ( WPVibe_CLI::holds_secret_mask( $updated ) ) {
+					return new WP_Error( 'secret_masked', WPVibe_CLI::secret_mask_write_refusal( (string) $args['name'] ), WPVibe_Error_Contract::data( 'security_gate', false, array( 'status' => 403 ) ) );
 				}
 				// content/edit has no approval flow; without this, a gated
 				// builder option stored as JSON text is writable click-free.
@@ -912,6 +1344,14 @@ class WPVibe_Content_Ops {
 						WPVibe_Error_Contract::data( 'approval_flow', false, array( 'status' => 403 ) )
 					);
 				}
+				// Turning on Angie's Super Admin mode needs the user's approval (#1595), which this route has no flow for.
+				if ( null !== WPVibe_CLI::match_option_name( (string) $args['name'], array( 'angie_super_admin_enabled' ) ) && ! in_array( (string) $updated, array( '', '0' ), true ) ) {
+					return new WP_Error(
+						'angie_super_admin_gated',
+						__( 'Turning on Angie\'s Super Admin mode needs the user\'s approval: it lets Angie read wp-config.php and run PHP. Use run_wp_cli `option update angie_super_admin_enabled 1`, which asks the user first, and only if the user asked for Super Admin mode.', 'vibe-ai' ),
+						WPVibe_Error_Contract::data( 'approval_flow', false, array( 'status' => 403 ) )
+					);
+				}
 				// update_option does NOT unslash — store the value verbatim.
 				$ok = update_option( (string) $args['name'], $updated );
 				if ( false === $ok && (string) get_option( (string) $args['name'] ) !== (string) $updated ) {
@@ -922,6 +1362,40 @@ class WPVibe_Content_Ops {
 			default:
 				return new WP_Error( 'bad_target', __( 'target_type must be post, meta, or option.', 'vibe-ai' ), WPVibe_Error_Contract::data( 'not_supported', false, array( 'status' => 400 ) ) );
 		}
+	}
+
+	/**
+	 * Core hooks wp_filter_post_kses on content_save_pre and excerpt_save_pre for
+	 * a user without unfiltered_html (kses_init_filters), which drops script,
+	 * style and other elements with no undo. Refuse such a save before it
+	 * happens (#1064); a site that unhooked the filter saves as before.
+	 */
+	private static function kses_strip_error( $field, $updated ) {
+		$hooks = array( 'post_content' => 'content_save_pre', 'post_excerpt' => 'excerpt_save_pre' );
+		if ( ! isset( $hooks[ $field ] ) || ! function_exists( 'wp_filter_post_kses' ) || false === has_filter( $hooks[ $field ], 'wp_filter_post_kses' ) ) {
+			return null;
+		}
+		$kept = array_count_values( self::tag_names( wp_unslash( wp_filter_post_kses( wp_slash( $updated ) ) ) ) );
+		$lost = array();
+		foreach ( array_count_values( self::tag_names( $updated ) ) as $name => $count ) {
+			if ( ( $kept[ $name ] ?? 0 ) < $count ) {
+				$lost[] = '<' . $name . '>';
+			}
+		}
+		if ( ! $lost ) {
+			return null;
+		}
+		return new WP_Error( 'kses_would_strip', sprintf(
+			/* translators: %s: element names, e.g. <script>, <style> */
+			__( 'Nothing was saved: WordPress would remove %s from this post on save, because it filters post HTML for the connected WordPress user (a user without the unfiltered_html capability; on multisite only super admins have it, and DISALLOW_UNFILTERED_HTML takes it from everyone). Tell the user; a user whose HTML WordPress does not filter has to make this edit, or the post stays as it is.', 'vibe-ai' ),
+			implode( ', ', $lost )
+		), WPVibe_Error_Contract::data( 'capability_role', false, array( 'status' => 403 ) ) );
+	}
+
+	/** Lowercased names of the opening tags in $html. */
+	private static function tag_names( $html ) {
+		preg_match_all( '/<([a-zA-Z][a-zA-Z0-9-]*)[\s\/>]/', (string) $html, $m );
+		return array_map( 'strtolower', $m[1] );
 	}
 
 	private function target_label( $type, $args ) {
@@ -942,8 +1416,8 @@ class WPVibe_Content_Ops {
 	 * routes, which reach update_option()/get_option() directly and so bypassed it.
 	 * The list is hard-blocked in the CLI (approval cannot lift it) and carries the
 	 * auth keys and salts plus default_role and users_can_register, so without this
-	 * the same keys were writable and readable here. Reads follow the CLI's split:
-	 * READABLE_BLOCKED_OPTIONS stay readable, everything else does not.
+	 * the same keys were writable and readable here. Reads follow the CLI's split
+	 * (#1683): only SECRET_OPTIONS are unreadable, and load() masks secret fields.
 	 *
 	 * @param string $name     Option name.
 	 * @param bool   $is_write True for a write, false for a read.
@@ -952,10 +1426,10 @@ class WPVibe_Content_Ops {
 	private static function blocked_option_error( $name, $is_write ) {
 		// match_option_name (not in_array) so " siteurl " / "SITEURL" cannot
 		// slip the block: WP trims and resolves case-insensitively to the row.
-		if ( null === WPVibe_CLI::match_option_name( $name, WPVibe_CLI::BLOCKED_OPTIONS ) ) {
-			return null;
-		}
-		if ( ! $is_write && null !== WPVibe_CLI::match_option_name( $name, WPVibe_CLI::READABLE_BLOCKED_OPTIONS ) ) {
+		$blocked = $is_write
+			? null !== WPVibe_CLI::match_option_name( $name, WPVibe_CLI::BLOCKED_OPTIONS )
+			: WPVibe_CLI::is_secret_option( $name );
+		if ( ! $blocked ) {
 			return null;
 		}
 		return new WP_Error(
@@ -964,7 +1438,7 @@ class WPVibe_Content_Ops {
 				/* translators: %s: option key */
 				__( 'Option \'%s\' is blocked for security.', 'vibe-ai' ),
 				$name
-			),
+			) . ( WPVibe_Code_Snippet::is_storage_option( $name ) ? ' ' . WPVibe_Code_Snippet::write_refusal_text() : '' ),
 			WPVibe_Error_Contract::data( 'security_gate', false, array( 'status' => 403 ) )
 		);
 	}

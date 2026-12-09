@@ -1,8 +1,8 @@
 <?php
 /**
- * Plugin Name: WPVibe – Connect Your Site to Claude, ChatGPT & AI Assistants
+ * Plugin Name: Vibe AI – MCP Server for WordPress, works with Claude, ChatGPT & other AI MCP agents
  * Description: Connect any AI assistant to your WordPress site. Manage content, edit themes, and automate site tasks with Claude, ChatGPT, Cursor & more via MCP.
- * Version: 1.19.0
+ * Version: 1.25.1
  * Author: SeedProd
  * Author URI: https://wpvibe.ai
  * License: GPL-2.0-or-later
@@ -14,7 +14,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'WPVIBE_VERSION', '1.19.0' );
+define( 'WPVIBE_VERSION', '1.25.1' );
 define( 'WPVIBE_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'WPVIBE_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'WPVIBE_PLUGIN_BASENAME', plugin_basename( __FILE__ ) );
@@ -31,6 +31,7 @@ require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-detached-ops.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-white-label.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-rest.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-elementor.php';
+require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-elementor-validator.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-beaver.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-breakdance.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-bricks.php';
@@ -40,10 +41,13 @@ require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-content-files.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-content-ops.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-draft-lock.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-draft-theme.php';
+require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-theme-backup.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-preview.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-cli.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-code-snippet.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-change-tracker.php';
+require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-revision-guard.php';
+require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-draft-activation-guard.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-live-reload.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-classic-theme.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-admin.php';
@@ -54,12 +58,16 @@ require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-uninstall-notice.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-audit-log.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-op-receipts.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-op-proof.php';
+require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-approval-bypass.php';
+require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-abilities.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-connection-status.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-connection-check.php';
+require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-diagnostics.php';
 WPVibe_Connection_Check::register();
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-php-guard.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-builder-login.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-timing.php';
+require_once WPVIBE_PLUGIN_DIR . 'includes/class-wpvibe-output-guard.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/fields/class-wpvibe-fields.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/fields/class-wpvibe-field-renderers.php';
 require_once WPVIBE_PLUGIN_DIR . 'includes/fields/class-wpvibe-meta-boxes.php';
@@ -122,6 +130,12 @@ function wpvibe_check_php_syntax( $source, $label = '' ) {
 // credential; see the class for why this cannot weaken anything.
 WPVibe_Auth_Fallback::apply();
 
+// Keeps the last PHP fatals, with whose code was running, from as early as the plugin loads (#1337).
+WPVibe_Diagnostics::register();
+
+// Elementor reads its MCP switch on init; WPVibe's abilities routes need its abilities registered (#1341).
+WPVibe_Elementor::serve_mcp_abilities();
+
 // Names why core refused an app password (never stored vs. mismatch) in the 401 the Worker reads.
 WPVibe_Auth_Diagnostics::register();
 
@@ -130,6 +144,14 @@ WPVibe_Authorize_Notice::register();
 
 // Registered at file scope so it precedes the first determine_current_user run.
 add_filter( 'application_password_is_api_request', array( 'WPVibe_REST', 'application_password_is_api_request' ) );
+add_filter( 'application_password_is_api_request', array( 'WPVibe_Error_Contract', 'record_api_request' ), PHP_INT_MAX );
+
+// File scope: WP 2FA calls current_user_can() on plugins_loaded, which authenticates the request (#1431).
+add_action( 'wp_authenticate_application_password_errors', array( 'WPVibe_App_Password_Policy', 'note_wpvibe_password' ), 5, 3 );
+add_filter( 'two_factor_user_api_login_enable', array( 'WPVibe_App_Password_Policy', 'allow_wp2fa_api_login' ), 10, 2 );
+
+// File scope: SeedProd Pro reads this on plugins_loaded, ahead of wpvibe_init.
+add_filter( 'seedprod_allow_theme_display', array( 'WPVibe_Preview', 'allow_seedprod_theme' ) );
 
 /**
  * Register the "WPVibe" custom theme header on every request — wp_get_theme()->get( 'WPVibe' )
@@ -149,6 +171,8 @@ function wpvibe_init() {
 	WPVibe_Self_Update::instance();
 	WPVibe_Detached_Ops::instance()->maybe_purge_legacy_handoffs();
 	WPVibe_App_Password_Policy::init();
+	WPVibe_Revision_Guard::register();
+	WPVibe_Draft_Activation_Guard::register();
 	WPVibe_White_Label::instance();
 	WPVibe_Code_Snippet::load_wpcode_file_cache();
 	WPVibe_REST::instance();
@@ -161,9 +185,13 @@ function wpvibe_init() {
 	WPVibe_Live_Reload::instance();
 	WPVibe_Audit_Log::maybe_install();
 	WPVibe_Op_Receipts::maybe_install();
+	WPVibe_Theme_Backup::register();
 	WPVibe_Op_Receipts::instance();
 	WPVibe_Builder_Login::instance();
 	WPVibe_Timing::instance();
+	WPVibe_Approval_Bypass::instance();
+	WPVibe_Abilities::instance();
+	WPVibe_Output_Guard::instance();
 	WPVibe_Fields::instance();
 	WPVibe_Edit_Affordance::instance();
 	if ( is_admin() ) {
@@ -179,6 +207,7 @@ function wpvibe_init() {
 	}
 }
 add_action( 'plugins_loaded', 'wpvibe_init' );
+register_deactivation_hook( __FILE__, array( 'WPVibe_Preview', 'deactivate' ) );
 add_action( 'rest_api_init', array( 'WPVibe_Content_Ops', 'register_divi_rest_hooks' ) );
 
 /**

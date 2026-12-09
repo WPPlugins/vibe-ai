@@ -5,7 +5,12 @@ defined( 'ABSPATH' ) || exit;
 class WPVibe_Content_Files {
 
 	const EXTENSIONS = array( 'log', 'php', 'css', 'js', 'json', 'txt', 'html' );
+	// A log's bounded tail.
 	const MAX_BYTES = 65536;
+	// Most of a source file one read returns: with line numbers this stays under AI clients' tool-output limits (Claude Code's is 25k tokens).
+	const MAX_RANGE_BYTES = 49152;
+	// Largest source file read at all. It is redacted whole before a range is cut, so a range never loses a secret's opening context.
+	const MAX_SOURCE_BYTES = 1048576;
 	const MAX_ENTRIES = 5000;
 	const MAX_SECONDS = 2;
 
@@ -38,12 +43,12 @@ class WPVibe_Content_Files {
 		if ( false === $real ) {
 			return $this->error( 'not_found', 'The requested wp-content path was not found.', 404 );
 		}
-		if ( $real !== $base && strpos( $real, $base . '/' ) !== 0 ) {
+		if ( ! WPVibe_File_Ops::is_within( $real, $base ) ) {
 			return $this->error( 'path_traversal', 'The resolved path is outside wp-content.' );
 		}
 		$uploads = wp_get_upload_dir();
 		$upload_dir = isset( $uploads['basedir'] ) ? realpath( $uploads['basedir'] ) : false;
-		if ( $upload_dir && ( $real === $upload_dir || strpos( $real, $upload_dir . '/' ) === 0 ) ) {
+		if ( $upload_dir && WPVibe_File_Ops::is_within( $real, $upload_dir ) ) {
 			return $this->error( 'forbidden_path', 'Uploads are excluded from wp-content reads.' );
 		}
 		if ( $directory ) {
@@ -92,6 +97,10 @@ class WPVibe_Content_Files {
 			'~[a-z][a-z0-9+.-]*://[^\s/@:]+:[^\s/@]+@~i' => '[REDACTED CREDENTIALS]@',
 			'~[a-z0-9.!#$%&\'*+/=?^_`{|}\~-]+@[a-z0-9.-]+\.[a-z]{2,}~i' => '[REDACTED EMAIL]',
 			'~\b(?:sk|pk|rk)_(?:live_|test_|proj_)?[a-z0-9_-]{12,}\b|\b(?:gh[pousr]_|github_pat_)[a-z0-9_]{12,}\b|\bAKIA[A-Z0-9]{16}\b~i' => '[REDACTED KEY]',
+			// Google/Gemini API keys are case-sensitive AIza + 35 chars and may end in '-', so no trailing \b.
+			'~\bAIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])~' => '[REDACTED KEY]',
+			// '[' stops it at a value an earlier rule already masked.
+			'~([?&](?:key|api_key|access_token)=)[^&#\s\'"<>\[]+~i' => '$1[REDACTED]',
 			'~\beyJ[a-z0-9_-]+\.[a-z0-9_-]+\.[a-z0-9_-]+\b~i' => '[REDACTED TOKEN]',
 			// A failed wp_options write logs the whole statement, proof key included; the key is a bare 64-hex string.
 			'~\b[a-f0-9]{64}\b~i' => '[REDACTED HEX]',
@@ -114,6 +123,7 @@ class WPVibe_Content_Files {
 		if ( $is_log && ( null !== $start_line || null !== $end_line ) ) {
 			return $this->error( 'invalid_range', 'Logs return a bounded tail. Omit start_line and end_line.', 400 );
 		}
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen -- needs a handle: fstat() on it is compared with the path's inode so a swapped or linked file is refused (TOCTOU); WP_Filesystem has no handle API.
 		$handle = @fopen( $full, 'rb' );
 		if ( false === $handle ) {
 			return $this->error( 'read_failed', 'The file could not be opened.', 500 );
@@ -127,21 +137,20 @@ class WPVibe_Content_Files {
 				return $this->error( 'forbidden_path', 'Only regular files without hard links are supported.' );
 			}
 			$size = $stat['size'];
-			$truncated = $size > self::MAX_BYTES;
-			// Source is all-or-nothing so a range cannot lose preceding secret-key context.
-			if ( ! $is_log && $truncated ) {
-				return $this->error( 'file_too_large', 'This source file exceeds the 64 KiB wp-content read limit.', 413 );
+			$truncated = $is_log && $size > self::MAX_BYTES;
+			if ( ! $is_log && $size > self::MAX_SOURCE_BYTES ) {
+				return $this->error( 'file_too_large', sprintf( 'This source file is %d KiB, over the 1 MiB wp-content read limit, so it cannot be read, not even by line range.', (int) ceil( $size / 1024 ) ), 413 );
 			}
 			$offset = $is_log ? max( 0, $size - self::MAX_BYTES ) : 0;
 			if ( 0 !== fseek( $handle, $offset ) ) {
 				return $this->error( 'read_failed', 'The file could not be positioned for reading.', 500 );
 			}
-			$content = stream_get_contents( $handle, self::MAX_BYTES );
+			$content = stream_get_contents( $handle, $is_log ? self::MAX_BYTES : self::MAX_SOURCE_BYTES );
 			if ( false === $content ) {
 				return $this->error( 'read_failed', 'The file could not be read.', 500 );
 			}
 		} finally {
-			fclose( $handle );
+			fclose( $handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- closes the handle opened above.
 		}
 		if ( $offset > 0 ) {
 			// A tail may begin inside a multiline secret: start at a new timestamped record.
@@ -154,37 +163,139 @@ class WPVibe_Content_Files {
 			return $this->error( 'redaction_failed', 'The file could not be safely redacted.', 500 );
 		}
 		$redacted = $content !== $clean;
-		$lines = explode( "\n", $clean );
+		$total = substr_count( $clean, "\n" ) + 1;
 		$start = null === $start_line ? 1 : (int) $start_line;
-		$end = null === $end_line ? count( $lines ) : (int) $end_line;
+		$end = null === $end_line ? $total : (int) $end_line;
 		if ( $start < 1 || $end < $start ) {
 			return $this->error( 'invalid_range', 'Use a positive start_line and an end_line at or after it.', 400 );
 		}
-		$clean = implode( "\n", array_slice( $lines, $start - 1, $end - $start + 1 ) );
+		// Walk to the range instead of exploding the file: a 1 MiB file of short lines would cost tens of MB as an array.
+		$pos = 0;
+		for ( $line = 1; $line < $start && false !== $pos; ++$line ) {
+			$pos = strpos( $clean, "\n", $pos );
+			$pos = false === $pos ? false : $pos + 1;
+		}
+		$slice = array();
+		$next_start = null;
+		$bytes = 0;
+		for ( $line = $start; false !== $pos && $line <= $end; ++$line ) {
+			$break = strpos( $clean, "\n", $pos );
+			$text = false === $break ? substr( $clean, $pos ) : substr( $clean, $pos, $break - $pos );
+			if ( ! $is_log ) {
+				// Source output stops at the last whole line that fits in MAX_RANGE_BYTES; the rest is a later range.
+				$bytes += strlen( $text ) + ( $slice ? 1 : 0 );
+				if ( $bytes > self::MAX_RANGE_BYTES ) {
+					if ( ! $slice ) {
+						return $this->error( 'file_too_large', sprintf( 'Line %d alone is %d KiB (minified or generated code), over the 48 KiB a read returns, and read_file cannot split a line. Start after it (start_line %d) or read a different file.', $start, (int) ceil( strlen( $text ) / 1024 ), $start + 1 ), 413 );
+					}
+					$next_start = $line;
+					break;
+				}
+			}
+			$slice[] = $text;
+			$pos = false === $break ? false : $break + 1;
+		}
+		$clean = implode( "\n", $slice );
+		$returned_end = $slice ? $start + count( $slice ) - 1 : min( $end, $total );
 		$recorded = WPVibe_Audit_Log::log_execution( array(
 			'operation' => 'content_file_read',
 			'command' => 'read_file',
 			'params' => array( 'scope' => 'wp-content', 'path' => $path, 'start_line' => $start_line, 'end_line' => $end_line ),
-			'result_summary' => sprintf( 'Read %d bytes; %s; redacted=%s', strlen( $clean ), $is_log ? 'log tail' : 'source', $redacted ? 'yes' : 'no' ),
+			'result_summary' => sprintf( 'Read %d bytes; %s; redacted=%s', strlen( $clean ), $is_log ? 'log tail' : sprintf( 'source lines %d-%d of %d', $start, $returned_end, $total ), $redacted ? 'yes' : 'no' ),
 		) );
 		if ( ! $recorded ) {
 			return $this->error( 'audit_failed', 'The read could not be recorded in the audit log. No file content was returned.', 500 );
 		}
+		$notice = null;
+		if ( $truncated && '' === $clean ) {
+			$notice = 'No complete timestamped log record was found in the bounded tail.';
+		} elseif ( null !== $next_start ) {
+			$notice = sprintf( 'One read returns at most 48 KiB: these are lines %d-%d of %d. To read on, call read_file again with start_line %d (and an end_line, or none for as much as fits).', $start, $returned_end, $total, $next_start );
+		}
 		return rest_ensure_response( array(
 			'path' => $path, 'scope' => 'wp-content', 'editable' => false, 'content' => $clean,
 			'redacted' => $redacted, 'truncated' => $truncated, 'tail' => $is_log,
-			'file_bytes' => $size, 'max_bytes' => self::MAX_BYTES,
-			'notice' => $truncated && '' === $clean ? 'No complete timestamped log record was found in the bounded tail.' : null,
-			'start_line' => $start, 'end_line' => min( $end, count( $lines ) ),
-			'total_lines' => count( $lines ), 'line_basis' => $is_log ? 'returned_tail' : 'redacted_file',
+			'file_bytes' => $size, 'max_bytes' => $is_log ? self::MAX_BYTES : self::MAX_RANGE_BYTES, 'max_file_bytes' => $is_log ? null : self::MAX_SOURCE_BYTES,
+			'notice' => $notice, 'next_start_line' => $next_start,
+			'start_line' => $start, 'end_line' => $returned_end,
+			'total_lines' => $total, 'line_basis' => $is_log ? 'returned_tail' : 'redacted_file',
 		) );
+	}
+
+	/** Relative to the listed directory; a pattern that spells out the directory itself keeps the older full-path form. */
+	private static function pattern_matches( $pattern, $path, $base ) {
+		if ( '' === $base || 0 !== strpos( $path, $base . '/' ) ) {
+			return WPVibe_File_Ops::path_matches( $pattern, $path );
+		}
+		$full = 0 === stripos( ltrim( $pattern, './' ), $base . '/' );
+		return WPVibe_File_Ops::path_matches( $pattern, $full ? $path : substr( $path, strlen( $base ) + 1 ) );
+	}
+
+	/**
+	 * A missing folder's 404, naming the folders in its nearest existing parent (#1811): a client that sends guessed paths in
+	 * parallel gets the answer with each one, before it reads any recovery. One level only, and each name through resolve(),
+	 * so nothing a listing leaves out (hidden folders, links, uploads) is named. Audited as a listing: if that cannot be
+	 * recorded, the plain 404 names nothing.
+	 */
+	private function missing_folder( $directory, $error ) {
+		$parts = explode( '/', trim( (string) $directory, '/' ) );
+		while ( $parts ) {
+			array_pop( $parts );
+			$parent = implode( '/', $parts );
+			$dir    = $this->resolve( $parent, true );
+			if ( is_wp_error( $dir ) ) {
+				if ( 'not_found' === $dir->get_error_code() ) {
+					continue;
+				}
+				return $error;
+			}
+			$names = array();
+			$more  = false;
+			try {
+				$seen     = 0;
+				$deadline = microtime( true ) + self::MAX_SECONDS;
+				foreach ( new DirectoryIterator( $dir ) as $item ) {
+					if ( ++$seen > self::MAX_ENTRIES || microtime( true ) > $deadline ) {
+						$more = true;
+						break;
+					}
+					if ( $item->isDot() || $item->isLink() || ! $item->isDir() ) {
+						continue;
+					}
+					$name = $item->getFilename();
+					if ( ! is_wp_error( $this->resolve( ( '' === $parent ? '' : $parent . '/' ) . $name, true ) ) ) {
+						$names[] = $name;
+					}
+				}
+			} catch ( UnexpectedValueException $e ) {
+				return $error;
+			}
+			sort( $names );
+			if ( count( $names ) > 100 ) {
+				$names = array_slice( $names, 0, 100 );
+				$more  = true;
+			}
+			if ( ! WPVibe_Audit_Log::log_execution( array(
+				'operation'      => 'content_file_list',
+				'command'        => 'list_files',
+				'params'         => array( 'scope' => 'wp-content', 'directory' => $directory, 'pattern' => null ),
+				'result_summary' => sprintf( 'Folder not found; named %d folders in "%s"', count( $names ), $parent ),
+			) ) ) {
+				return $error;
+			}
+			$where = '' === $parent ? 'at the top of wp-content' : sprintf( 'in "%s"', $parent );
+			$list  = $names ? implode( ', ', $names ) . ( $more ? ', and more' : '' ) : 'none';
+			return new WP_Error( 'not_found', sprintf( '%s Folders %s: %s.', $error->get_error_message(), $where, $list ), $error->get_error_data() );
+		}
+		return $error;
 	}
 
 	public function list_files( $pattern = null, $directory = '' ) {
 		$full = $this->resolve( $directory, true );
 		if ( is_wp_error( $full ) ) {
-			return $full;
+			return 'not_found' === $full->get_error_code() ? $this->missing_folder( $directory, $full ) : $full;
 		}
+		$base  = trim( (string) $directory, '/' );
 		$stack = array( array( $full, $directory ) );
 		$files = array();
 		$visited = 0;
@@ -208,7 +319,7 @@ class WPVibe_Content_Files {
 					}
 					if ( $is_dir ) {
 						$stack[] = array( $item->getPathname(), $path );
-					} elseif ( ! $pattern || fnmatch( $pattern, $path, FNM_PATHNAME | FNM_CASEFOLD ) ) {
+					} elseif ( ! $pattern || self::pattern_matches( $pattern, $path, $base ) ) {
 						$files[] = array( 'path' => $path, 'type' => 'file', 'size' => $item->getSize(), 'extension' => strtolower( $item->getExtension() ) );
 					}
 				}

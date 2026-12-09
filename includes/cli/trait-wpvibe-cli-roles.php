@@ -462,7 +462,7 @@ trait WPVibe_CLI_Roles {
 		if ( is_numeric( $ident ) ) {
 			$by_id    = get_user_by( 'id', (int) $ident );
 			$by_login = get_user_by( 'login', (string) $ident );
-			if ( $by_id && $by_login && (int) $by_id->ID !== (int) $by_login->ID ) {
+			if ( $by_id && $by_login && $this->user_in_scope( $by_id ) && $this->user_in_scope( $by_login ) && (int) $by_id->ID !== (int) $by_login->ID ) {
 				/* translators: %s: identifier */
 				return new WP_Error( 'ambiguous_user', sprintf( __( 'Ambiguous user \'%s\': it matches both a user ID and a different account whose login is that number. Re-run with the login, or confirm the numeric ID with `user get` first.', 'vibe-ai' ), $ident ) );
 			}
@@ -497,9 +497,16 @@ trait WPVibe_CLI_Roles {
 		// keys first so no prefix shape can slip role/level storage through.
 		global $wpdb;
 		if ( isset( $wpdb ) ) {
-			$prefix = strtolower( (string) ( method_exists( $wpdb, 'get_blog_prefix' ) ? $wpdb->get_blog_prefix() : ( $wpdb->prefix ?? '' ) ) );
-			if ( '' !== $prefix && ( $k === $prefix . 'capabilities' || $k === $prefix . 'user_level' ) ) {
-				return true;
+			// base_prefix too: on a multisite subsite the main site's keys use it, not the blog prefix.
+			$prefixes = array(
+				method_exists( $wpdb, 'get_blog_prefix' ) ? $wpdb->get_blog_prefix() : ( $wpdb->prefix ?? '' ),
+				$wpdb->base_prefix ?? '',
+			);
+			foreach ( $prefixes as $prefix ) {
+				$prefix = strtolower( (string) $prefix );
+				if ( '' !== $prefix && ( $k === $prefix . 'capabilities' || $k === $prefix . 'user_level' ) ) {
+					return true;
+				}
 			}
 		}
 		foreach ( self::USER_META_HARD_DENY_PATTERNS as $pattern ) {
@@ -510,6 +517,18 @@ trait WPVibe_CLI_Roles {
 		return false;
 	}
 
+	/** Every stored meta_key the live collation binds $key to for this user; no DISTINCT, which collapses collation-equal spellings. */
+	private function user_meta_row_keys( $user_id, $key ) {
+		global $wpdb;
+		if ( ! isset( $wpdb ) || ! is_object( $wpdb ) || ! method_exists( $wpdb, 'get_col' ) || empty( $wpdb->usermeta ) ) {
+			return array();
+		}
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+		$found = $wpdb->get_col( $wpdb->prepare( "SELECT meta_key FROM {$wpdb->usermeta} WHERE user_id = %d AND meta_key = %s", (int) $user_id, (string) $key ) );
+		// get_col() returns [] on a failed query too; null lets the caller fail closed.
+		return ( '' !== (string) ( $wpdb->last_error ?? '' ) || ! is_array( $found ) ) ? null : $found;
+	}
+
 	/** User-meta keys whose (hash/secret) VALUE is withheld from read output. */
 	private function is_withheld_user_meta( $key ) {
 		$k = strtolower( (string) $key );
@@ -518,12 +537,7 @@ trait WPVibe_CLI_Roles {
 				return true;
 			}
 		}
-		foreach ( self::USER_META_SECRET_VALUE_PATTERNS as $pattern ) {
-			if ( preg_match( $pattern, $k ) ) {
-				return true;
-			}
-		}
-		return false;
+		return self::is_user_meta_secret_name( $k );
 	}
 
 	/**
@@ -1034,7 +1048,15 @@ trait WPVibe_CLI_Roles {
 			/* translators: %s: identifier */
 			return $this->error_result( sprintf( __( 'Invalid user ID, email or login: \'%s\'', 'vibe-ai' ), $positional[0] ) );
 		}
-		$key   = (string) $positional[1];
+		$key = (string) $positional[1];
+		// get_user_meta() returns every key for a falsy key ('' or '0'), which no per-key check below would see.
+		if ( ! $key ) {
+			return $this->error_result( __( 'A meta key is required: an empty or "0" key is not a single key. To see this user\'s keys, run `user meta list <id>`.', 'vibe-ai' ) );
+		}
+		$allowed = $this->meta_read_permission( 'user', (int) $user->ID, $key );
+		if ( true !== $allowed ) {
+			return $allowed;
+		}
 		$value = get_user_meta( (int) $user->ID, $key, true );
 		if ( '' === $value || null === $value ) {
 			/* translators: 1: key, 2: user ID */
@@ -1072,11 +1094,20 @@ trait WPVibe_CLI_Roles {
 			/* translators: %s: identifier */
 			return $this->error_result( sprintf( __( 'Invalid user ID, email or login: \'%s\'', 'vibe-ai' ), $positional[0] ) );
 		}
-		$only = isset( $flags['keys'] ) ? array_filter( array_map( 'trim', explode( ',', (string) $flags['keys'] ) ) ) : array();
-		$all  = get_user_meta( (int) $user->ID );
-		$rows = array();
+		$allowed = $this->meta_read_permission( 'user', (int) $user->ID );
+		if ( true !== $allowed ) {
+			return $allowed;
+		}
+		$only   = isset( $flags['keys'] ) ? array_filter( array_map( 'trim', explode( ',', (string) $flags['keys'] ) ) ) : array();
+		$all    = get_user_meta( (int) $user->ID );
+		$rows   = array();
+		$hidden = 0;
 		foreach ( (array) $all as $key => $values ) {
 			if ( $only && ! in_array( $key, $only, true ) ) {
+				continue;
+			}
+			if ( ! $this->meta_key_readable( 'user', (int) $user->ID, (string) $key ) ) {
+				$hidden++;
 				continue;
 			}
 			$withheld = $this->is_withheld_user_meta( $key );
@@ -1092,7 +1123,7 @@ trait WPVibe_CLI_Roles {
 				$rows[] = array( 'user_id' => (int) $user->ID, 'meta_key' => $key, 'meta_value' => $mv );
 			}
 		}
-		return $this->success_result( $this->filter_fields( $rows, $flags ) );
+		return $this->success_result( $this->filter_fields( $rows, $flags ), self::meta_hidden_note( $hidden ) );
 	}
 
 
@@ -1117,8 +1148,9 @@ trait WPVibe_CLI_Roles {
 		if ( 'delete' === $mode && ! empty( $flags['all'] ) ) {
 			return $this->error_result( __( 'Refused: `user meta delete --all` would delete every meta row for the user, including the capability and session keys that define their access. Delete specific keys by name instead.', 'vibe-ai' ) );
 		}
-		$reject = $this->reject_unknown_flags( 'user meta ' . $mode, $flags, array( 'force' ), array(
-			'format' => __( 'Structured JSON values ({...}/[...]) are decoded automatically; drop --format.', 'vibe-ai' ),
+		// Upstream `meta delete` has no --format: its <value> always matches as literal text.
+		$reject = $this->reject_unknown_flags( 'user meta ' . $mode, $flags, ( 'delete' === $mode ) ? array( 'force' ) : array( 'force', 'format' ), array(
+			'format' => __( 'user meta delete matches <value> as literal text, as WP-CLI does; drop --format.', 'vibe-ai' ),
 		) );
 		if ( $reject ) {
 			return $reject;
@@ -1141,6 +1173,12 @@ trait WPVibe_CLI_Roles {
 		}
 		$key = (string) $positional[1];
 
+		// Core unslashes meta keys and matches them under the column collation, so a
+		// padded, disguised or backslashed key can bind to a row the name checks never see.
+		if ( $key !== trim( $key ) || self::option_name_not_printable_ascii( $key ) || false !== strpos( $key, '\\' ) ) {
+			return $this->error_result( __( 'Refused: user meta keys must be printable ASCII with no spaces or backslashes. WordPress meta keys are plain slugs; a padded or disguised key can address a different (possibly protected) row than it appears to. Re-run with the exact key.', 'vibe-ai' ) );
+		}
+
 		// Hard denylist FIRST, unconditional (no --force, refused even on the
 		// approved path): these keys ARE the capability/session system's storage.
 		// Writing wp_capabilities grants roles around every cap check; clobbering
@@ -1148,18 +1186,32 @@ trait WPVibe_CLI_Roles {
 		// extend an attacker's own. (A session write alone is not a full forgery:
 		// the auth-cookie HMAC also needs the wp-config salts, which `config get`
 		// blocks. It stays denied as a denial/persistence primitive.)
-		if ( $this->is_hard_denied_user_meta( $key ) ) {
+		$denied      = $this->is_hard_denied_user_meta( $key );
+		$stored_keys = $denied ? array() : $this->user_meta_row_keys( (int) $user->ID, $key );
+		if ( null === $stored_keys ) {
+			/* translators: %s: meta key */
+			return $this->error_result( sprintf( __( 'Refused: could not check which stored user meta row \'%s\' resolves to (database error). Nothing was written; try again.', 'vibe-ai' ), $key ) );
+		}
+		foreach ( $stored_keys as $stored ) {
+			if ( $this->is_hard_denied_user_meta( $stored ) ) {
+				$denied = true;
+				break;
+			}
+		}
+		if ( $denied ) {
 			/* translators: %s: meta key */
 			return $this->error_result( sprintf( __( 'Refused: \'%s\' stores WordPress capabilities or session/credential data. Writing it via user meta would change roles or sessions around the permission system. Change roles with `user set-role`/`user add-role`/`user remove-role`; there is no --force override for this key.', 'vibe-ai' ), $key ) );
 		}
-		// Other protected keys (_-prefixed / registered): --force override, matching post meta.
-		if ( empty( $flags['force'] ) && is_protected_meta( $key, 'user' ) ) {
-			/* translators: %s: meta key */
-			return $this->error_result( sprintf( __( 'Meta key \'%s\' is a protected/internal key. Use --force to override.', 'vibe-ai' ), $key ) );
+		// Everything else follows the post meta rule (#1624): edit_user_meta (or add_/delete_) for this user and key; a
+		// protected key needs --force, which an owning plugin's auth callback still refuses and which otherwise takes
+		// manage_options plus edit_user on this very user.
+		$allowed = $this->meta_write_permission( 'user', 'update' === $mode ? 'edit' : $mode, (int) $user->ID, $key, ! empty( $flags['force'] ) );
+		if ( true !== $allowed ) {
+			return $allowed;
 		}
 
 		if ( 'delete' === $mode ) {
-			$value   = isset( $positional[2] ) ? $this->maybe_decode_meta_value( $positional[2] ) : '';
+			$value   = isset( $positional[2] ) ? (string) $positional[2] : '';
 			$deleted = delete_user_meta( (int) $user->ID, $key, $value );
 			if ( ! $deleted ) {
 				/* translators: 1: key, 2: user ID */
@@ -1168,8 +1220,13 @@ trait WPVibe_CLI_Roles {
 			$msg     = sprintf( /* translators: 1: key, 2: user ID */ __( 'Deleted \'%1$s\' meta from user %2$d.', 'vibe-ai' ), $key, (int) $user->ID );
 			$summary = 'User meta deleted: #' . (int) $user->ID . ' -> ' . $key;
 		} elseif ( 'add' === $mode ) {
-			$value = $this->maybe_decode_meta_value( $positional[2] );
-			$res   = add_user_meta( (int) $user->ID, $key, $value );
+			$parsed = $this->parse_meta_value( $positional[2], $flags, $key, metadata_exists( 'user', (int) $user->ID, $key ) ? get_user_meta( (int) $user->ID, $key, true ) : null );
+			if ( isset( $parsed['error'] ) ) {
+				return $this->error_result( $parsed['error'] );
+			}
+			$value = $parsed['value'];
+			// update_metadata() unslashes on the way in, as WP-CLI's own handler accounts for.
+			$res   = add_user_meta( (int) $user->ID, $key, wp_slash( $value ) );
 			if ( ! $res ) {
 				/* translators: 1: key, 2: user ID */
 				return $this->error_result( sprintf( __( 'Failed to add \'%1$s\' meta for user %2$d.', 'vibe-ai' ), $key, (int) $user->ID ) );
@@ -1177,7 +1234,11 @@ trait WPVibe_CLI_Roles {
 			$msg     = sprintf( /* translators: 1: key, 2: user ID */ __( 'Added \'%1$s\' meta on user %2$d.', 'vibe-ai' ), $key, (int) $user->ID );
 			$summary = 'User meta added: #' . (int) $user->ID . ' -> ' . $key;
 		} else {
-			$value   = $this->maybe_decode_meta_value( $positional[2] );
+			$parsed = $this->parse_meta_value( $positional[2], $flags, $key, metadata_exists( 'user', (int) $user->ID, $key ) ? get_user_meta( (int) $user->ID, $key, true ) : null );
+			if ( isset( $parsed['error'] ) ) {
+				return $this->error_result( $parsed['error'] );
+			}
+			$value   = $parsed['value'];
 			$current = get_user_meta( (int) $user->ID, $key, true );
 			if ( $current === $value ) {
 				// Upstream short-circuits an unchanged value as success with no write.
@@ -1186,7 +1247,7 @@ trait WPVibe_CLI_Roles {
 					'message' => sprintf( __( 'Value passed for \'%1$s\' on user %2$d is unchanged.', 'vibe-ai' ), $key, (int) $user->ID ),
 				) );
 			}
-			if ( false === update_user_meta( (int) $user->ID, $key, $value ) ) {
+			if ( false === update_user_meta( (int) $user->ID, $key, wp_slash( $value ) ) ) {
 				// A filter (or DB fault) short-circuited the write; do not claim success.
 				/* translators: 1: key, 2: user ID */
 				return $this->error_result( sprintf( __( 'Failed to update \'%1$s\' meta on user %2$d.', 'vibe-ai' ), $key, (int) $user->ID ) );
@@ -1200,7 +1261,7 @@ trait WPVibe_CLI_Roles {
 			'action_label' => 'Manage Users',
 			'admin_url'    => admin_url( 'users.php' ),
 		) );
-		return $this->success_result( array( 'message' => $msg ) );
+		return $this->success_result( array( 'message' => $msg ), $parsed['notice'] ?? '' );
 	}
 
 }

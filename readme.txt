@@ -1,165 +1,126 @@
-=== WPVibe - WordPress MCP Server. Connect Claude, ChatGPT & Any AI Agent via MCP ===
+=== Vibe AI – MCP Server for WordPress, works with Claude, ChatGPT & other AI MCP agents ===
 Contributors: seedprod, smub
 Tags: mcp, claude, chatgpt, ai-assistant, mcp-server
 Requires at least: 6.0
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.19.0
+Stable tag: 1.25.1
 License: GPL-2.0-or-later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Secure WordPress MCP server. Connect Claude, ChatGPT, Cursor & any AI agent via MCP to manage content, edit themes & automate your site.
+MCP server for WordPress from wpvibe.ai. Connect Claude, ChatGPT, Cursor or any MCP client to manage your site, with approvals.
 
 == Description ==
 
-Your WordPress site just became MCP-ready. [WPVibe](https://wpvibe.ai/?utm_source=wprepo&utm_medium=link&utm_campaign=liteplugin) is the Model Context Protocol server for WordPress, connecting your self-hosted site to any AI assistant or AI agent that speaks MCP: Claude, ChatGPT, Cursor, Windsurf, OpenCode, and more. No copy-pasting between tabs. No switching between your AI chat and wp-admin. Tell your AI what you want, and it happens on your live WordPress site.
+[WPVibe](https://wpvibe.ai/?utm_source=wprepo&utm_medium=link&utm_campaign=liteplugin) is an MCP server that connects your self-hosted WordPress site to the AI assistant you already use. Ask in plain words, and your AI does the work on your site: drafts and edits posts, uploads images, updates plugins, changes settings, and edits your theme in a draft copy first.
+
+WPVibe is made by SeedProd. It is not affiliated with or endorsed by the WordPress Foundation, Anthropic (Claude), OpenAI (ChatGPT), or the makers of the other third-party products named on this page (WPForms, All in One SEO and WPCode are SeedProd's sister plugins).
 
 https://www.youtube.com/watch?v=AsasOvrSWgI
 
-= What People Are Saying =
+= How it works =
 
-* "New WordPress Plugin Safely And Easily Connects AI To Your Website" (Search Engine Journal, July 2026)
-* "The easiest setup of any AI product for WordPress, period. It's so click-and-forget, and it absolutely smashes it for what you can do. It's just mind-blowing." (Jackson Whelan, WPTuts)
-* Thousands of WordPress sites connected and over a million WordPress operations performed since launch.
+WPVibe is an MCP server for WordPress. MCP (the Model Context Protocol) is an open standard that lets AI assistants use tools on other services.
 
-= The Model Context Protocol Server for WordPress =
+1. Install this free plugin. It adds the REST API routes WPVibe's MCP tools use.
+2. Connect your site once: give WPVibe your site's address, open the link it gives you, and click Approve on your own site's WordPress authorization screen. WordPress creates an Application Password for your user. You never type or copy one.
+3. Add WPVibe's MCP server address to your AI client.
 
-WPVibe is a complete MCP server implementation for WordPress. The Model Context Protocol, introduced by Anthropic and now adopted across the AI industry, lets AI assistants discover and call tools on connected services through a standard interface. WPVibe packages every meaningful WordPress operation (content management, media uploads, theme file browsing, REST API access, and plugin abilities) as MCP tools your AI can call.
+From then on, your AI calls WPVibe's MCP tools, and the WPVibe service sends each call to your site's REST API, signed with that Application Password. Your AI acts as the WordPress user who connected, with that user's permissions. The plugin needs the WPVibe service to work; the service has a free plan. What passes through the service, and what it keeps, is under Third-Party Services below.
 
-You install this free WordPress plugin, connect your site once, and every MCP-compatible AI client becomes a WordPress co-pilot. The WPVibe WordPress MCP server handles authentication, encrypts credentials with AES-256-GCM, and relays your AI's tool calls to the WordPress REST API. Your WordPress site, your data, your choice of AI.
+= Works with your AI =
 
-= Connect Claude to WordPress =
+Any MCP client works, including Claude (desktop, web and Claude Code), ChatGPT (web and desktop), Cursor, Windsurf and OpenCode. Switching MCP clients changes nothing on your site. WPVibe is listed in the ChatGPT Apps directory and in Claude's connector directory.
 
-WPVibe is the easiest way to connect Claude to WordPress. Use it with Claude Desktop, Claude on the web, or Claude Code in your terminal. Once connected, ask Claude to draft a blog post, schedule an article, reorganize categories, update site settings, or run any WordPress task through conversation. Claude sees your WordPress site through the MCP bridge and responds with direct action, not just suggestions.
+= What your AI can do =
 
-Connecting Claude to WordPress takes about 30 seconds. Install WPVibe, open the plugin admin, click to authorize, then add the MCP server URL to Claude's connectors. From that moment, Claude can manage WordPress content, search WordPress files, upload images, and interact with any WordPress plugin that exposes the Abilities API.
+Your AI works through WPVibe's MCP tools:
 
-= Connect ChatGPT to WordPress =
+* **Content:** posts, pages and custom post types, media, categories and tags, menus, comments and users. Small edits replace only the exact text; post edits keep a revision where revisions are on.
+* **Custom fields:** read and write post meta, including ACF fields.
+* **WooCommerce:** review the store, and create or bulk-edit products, prices, stock and descriptions.
+* **Page builders:** Elementor (pages and Elementor Pro theme builder templates), Bricks, Breakdance and Beaver Builder pages are saved through each builder's own save code, so they open in the builder like a hand-built page. SeedProd pages are saved by opening the SeedProd builder (see Third-Party Services). Built-in guides tell your AI how Gutenberg, Divi, Kadence, GeneratePress (including GP Premium Elements), Astra and Blocksy store their content.
+* **Other plugins:** through their own REST API routes, or the WordPress Abilities API (WordPress 6.9 and later): your AI can list the abilities your plugins register, read their inputs and run them.
+* **Theme files:** browse, search and edit files in a draft copy of your theme, with a preview link. The live theme changes only when you publish, and publishing keeps a backup you can restore. File writes go through WordPress capability checks, a path sandbox, a file type allowlist and a PHP syntax check. Your AI can also build a classic theme from a starter.
+* **WP-CLI style commands:** one MCP tool covers plugins, themes, users, options, cache, cron, database reads, and search-replace with a dry run. They run in PHP from a fixed allowlist, so shared hosting works: no shell or SSH.
+* **Updates across sites:** update plugins, themes and WordPress core on every connected site from one panel, with a check before and a version check after.
+* **Images:** upload from your computer through the chat, add one from a URL, or search Unsplash.
+* **White label:** hide WPVibe in wp-admin for every user (menu, screens, Dashboard widget, editor panel, Site Health entries, and its Plugins row except while an update is pending), for agencies managing a client's site. It also turns on WordPress auto-updates for WPVibe where your account may change plugin updates (network-wide on multisite). WPVibe reappears by itself after 30 days without activity.
 
-WPVibe is the ChatGPT WordPress plugin that actually connects the two systems instead of wrapping an API key. ChatGPT supports MCP servers directly in the web app and the desktop app, so once you add your WPVibe MCP server URL, ChatGPT can read and write to your WordPress site through ordinary conversation.
+= Approvals and the Approval Log =
 
-Ask ChatGPT to turn a Google Doc into a WordPress blog post, find and tag every customer who downloaded a specific resource, update your About page in your own writing voice, or bulk-publish a content calendar. ChatGPT handles the language and strategy, WPVibe handles the WordPress REST API calls behind the scenes. WPVibe is also an official connector in the ChatGPT Apps directory.
+Access uses a WordPress Application Password, which you can revoke from your user profile at any time.
 
-= Connect Cursor, Windsurf, and Every MCP-Compatible AI Agent =
+Destructive operations (deleting a user, a database query that changes data, uninstalling a plugin, permanently deleting a post) pause for your approval and show the exact operation, a dry-run preview, and Approve and Decline buttons. An Administrator can turn approvals off for a site with the "Dangerously bypass approvals" setting in wp-admin; then they run without asking and are still logged.
 
-WPVibe is not locked to a single AI vendor. Cursor, Windsurf, OpenCode, Claude Code, ChatGPT, Claude, and any other AI agent that supports the Model Context Protocol can connect through the same MCP server URL. One WordPress MCP server, every AI assistant, no integration rewrite when you switch tools.
+Each destructive operation, approved or run with approvals off, is recorded in the Approval Log in wp-admin with its preview and result. The log keeps the most recent 1,000 entries.
 
-For developers, this means Cursor can edit your WordPress theme files with context-aware suggestions, Claude Code can run WordPress tasks as part of an agentic workflow, and Windsurf can scaffold new WordPress templates. For content creators and agencies, this means whichever AI writes best for your brand can publish directly to your WordPress site through the WPVibe MCP bridge.
+New posts are drafts unless your AI is asked to publish them. Deletes go to the trash wherever WordPress keeps one. Where WordPress keeps none (media files by default, categories, tags and menu items, or everything on a site that turns its trash off), a delete is permanent, as it is in wp-admin.
 
-= AI-Powered WordPress Content Management via MCP =
+WPVibe's settings commands (reading an option or transient, and searching or editing an option's text) and its database queries keep secrets out of their answers: WordPress's keys and salts, the AI provider API keys in Settings > Connectors, Akismet's API key, WPVibe's own keys, and settings fields whose names mark them as a password, secret, token or API key. These are refused or shown as a masked placeholder, and WPVibe's settings and meta commands refuse to write that placeholder back. Database queries also mask user password hashes, password reset keys, session tokens and application passwords, and reading WooCommerce API keys through them needs your approval.
 
-Managing WordPress content through MCP has never been easier. Create blog posts, update pages, upload media, manage categories and tags, all through natural conversation with your AI assistant. Tell Claude to write a draft post about your latest product launch, ask ChatGPT to update your about page, or have Cursor reorganize your blog categories. Your AI handles the REST API calls, so you never touch wp-admin.
+= Live reload =
 
-WPVibe works with every AI client that supports the Model Context Protocol, giving you the freedom to use Claude Desktop, ChatGPT, Cursor, Windsurf, OpenCode, or any future MCP-compatible AI tool for WordPress management.
+While your AI works, wp-admin shows a notice for each change with a link to it, and your signed-in front-end tab reloads to show it. Each user can turn this off on the WPVibe page or on their profile.
 
-= WordPress Abilities API Support for MCP =
+= Third-Party Services =
 
-WordPress 6.9 introduced the Abilities API, a powerful way for plugins to declare self-describing operations that AI assistants can discover and execute. WPVibe fully supports this WordPress MCP integration. Your AI can discover what abilities your installed plugins expose, inspect their input schemas, and run them directly through natural conversation.
+The plugin needs the WPVibe service, and some features call other services. Each one is listed here with what is sent and when. Connections to WPVibe's servers use HTTPS.
 
-This means AI-powered WordPress plugin management works automatically over MCP. If a plugin registers abilities (WPForms, SeedProd, and others are adopting this standard), your AI assistant can interact with it without any custom integration. The WordPress Abilities API and WPVibe together make every compatible plugin MCP-ready.
+**The WPVibe service (mcp.wpvibe.ai, hosted on Cloudflare).** Your AI client connects to it over MCP, and it sends your AI's requests to your site. Whatever your AI reads from or writes to your site passes through it. It keeps your account and the sites you connect, each site's Application Password encrypted with AES-256-GCM, records of the operations you approve or are asked to approve (which can include the content they change), and logs of the requests your AI makes. When your AI takes a screenshot of a page or reads it as rendered, the service loads that page with Cloudflare's browser rendering. WPVibe does not sell your data. The Privacy Policy describes what is kept and what account data is shared for analytics and ad measurement.
 
-= WooCommerce, Elementor, Bricks, and Your Other Plugins =
+**Diagnostics (your site, read by the WPVibe service).** The plugin keeps a short record of your site's most recent PHP fatal errors (up to five from the last 7 days: the error type, PHP's own message, the file and line, and the plugin or theme it belongs to), memory use and limit, your host's name, when WordPress last sent a recovery-mode email, and your WordPress, PHP, WPVibe and active plugin versions. The WPVibe service can read this record through the `/wpvibe/v1/diagnostics` route, signed with its own key rather than your Application Password, so support can see why a site stopped answering. Nothing is sent unless the service asks, and no page content, request data or stored values are in it.
 
-WPVibe works with the plugins already running your site. For WooCommerce, your AI can review the store, manage products, and bulk-edit prices, stock, and descriptions through conversation, so updating fifty product pages no longer means fifty trips through wp-admin.
+**WPVibe's relay servers (on DigitalOcean).** Requests to your site may pass through relay servers WPVibe runs, so they arrive from fixed IP addresses your host's firewall can allow. Each request, with the Application Password that authenticates it, passes through in transit. The relays do not store requests, responses or credentials; they log each request's site hostname, status, timing and any error. The same servers do two jobs for the builder tools: to compile a theme's styles, they receive the theme files the styles are built from; to save a SeedProd page, they open the SeedProd builder on your site with a single-use login link the plugin issues for that one page, and click Save.
 
-Page builders get dedicated support. Elementor, Bricks, Breakdance, Beaver Builder, and Divi pages are written through each builder's own save pipeline, so the result opens in the builder like a hand-built page. Built-in skills cover Gutenberg, Kadence, GeneratePress (including GP Premium Elements), and SeedProd. Other plugins work through their own REST APIs or the WordPress Abilities API, and custom fields (including ACF fields, which are post meta under the hood) are read and written correctly, including on custom post types.
+**Your AI provider.** Whatever your AI reads from or sends to your site also goes to the company that runs your AI, under its terms: for example Anthropic for Claude ([terms](https://www.anthropic.com/legal/consumer-terms), [privacy](https://www.anthropic.com/legal/privacy)) or OpenAI for ChatGPT ([terms](https://openai.com/policies/terms-of-use/), [privacy](https://openai.com/policies/privacy-policy/)).
 
-= Safely Edit WordPress Theme Files =
+**Connection check (mcp.wpvibe.ai/connection/preflight).** When an Administrator clicks "Check site connectivity" on the WPVibe page, the plugin sends your site's address and a one-time code to this address, and WPVibe's servers then request your site to see whether they can reach it. No passwords are sent.
 
-WPVibe lets your MCP client browse and edit your WordPress theme files safely. Your AI can list files, search file contents, analyze code structure, and make edits through a draft theme workflow. The draft clones the active WordPress theme into a sandbox, makes changes there, and exposes a preview URL so you can see the results before going live. Your live WordPress site is never touched until you explicitly approve and publish.
+**Approval failure report (mcp.wpvibe.ai).** On your site's authorization screen for a WPVibe connection, if the approval request is blocked or fails, or the check the screen runs before you click Approve finds a problem, the screen reports it to the WPVibe service with the connection attempt's ID: the HTTP status, whether the answer was a page or JSON, and the security product if it recognizes one. Never page content. Nothing is reported when approval works. To turn the report off, return an empty list from the `wpvibe_authorize_beacon_hosts` filter.
 
-Every file operation runs through WordPress capability checks, a path sandbox scoped to the draft theme, and PHP syntax validation before save. You keep the safety of wp-admin's file editing guardrails while giving your AI a real place to work.
+**Dashboard widget (wpvibe.ai/wp-json/wpvibe/v1/widget-feed).** The WPVibe widget on the Dashboard shows suggested tasks (recipes) from wpvibe.ai. When an Administrator opens the Dashboard, the plugin fetches them, at most once every 12 hours (hourly while the feed is unreachable). The request carries no site data: its user agent is "WPVibe/" and the plugin version. The widget does not load in white label mode.
 
-= WordPress WP-CLI Commands over MCP =
+**Unsplash.** When your AI searches for stock photos, the WPVibe service sends the search words to Unsplash; your site sends nothing. For each photo a search returns, the WPVibe service also sends Unsplash the download report its API terms require. When your AI adds one of those photos, your site downloads it from Unsplash's image server. [Terms](https://unsplash.com/terms), [privacy](https://unsplash.com/privacy).
 
-Run WordPress administration commands through your MCP client. Activate plugins, switch themes, update options, flush caches, query the database, run serialized-data-aware search-replace with a dry run, and more, all via native PHP dispatch with a security-first command allowlist. Everything is emulated through PHP, so it works on shared hosting with no shell and no SSH. Your AI gets a productive WordPress admin surface without the risks of raw command execution.
+**Google PageSpeed Insights.** When your AI audits a page's speed, accessibility or SEO, the WPVibe service sends that page's address to Google PageSpeed Insights, and Google loads the page to test it. [Terms](https://policies.google.com/terms), [privacy](https://policies.google.com/privacy).
 
-= Approvals You Can See, and an Audit Log =
+**Images from a URL.** When your AI adds an image by its address, your site downloads it from that address, which can be any public website. The plugin refuses private and local network addresses.
 
-WPVibe does not open your site to the world. Access runs through WordPress's own encrypted Application Passwords, revocable in one click. When your AI asks for something destructive (deleting a user, mutating the database, uninstalling a plugin), WPVibe pauses and shows an approval panel in the chat with the exact operation, a dry-run preview, and Approve or Decline buttons. Nothing irreversible happens without you.
+**WordPress.org.** When your AI installs, updates or checks plugins, themes or WordPress itself, your site contacts WordPress.org (api.wordpress.org and downloads.wordpress.org) for plugin and theme information, downloads and checksums. Like WordPress's own update checks, these requests carry your site's address in their user agent. [Privacy](https://wordpress.org/about/privacy/).
 
-Every sensitive action is recorded in an append-only Approval Log in wp-admin, with the preview you saw and the result. Posts default to draft, deletes go to trash, and theme publishing keeps a backup so you can roll back.
+**Links in wp-admin.** Some buttons open mcp.wpvibe.ai with your site's address in the link, so the page shows that site: "Connect your AI" and "Check connection" in the Dashboard widget, "Connect Claude / ChatGPT" in the post editor's WPVibe panel, and "Check authorized access" on the WPVibe page. Nothing is sent until you click. Links to wpvibe.ai carry campaign tags that name the wp-admin screen they came from.
 
-= Smart MCP Notifications on Your WordPress Admin =
+* [WPVibe Privacy Policy](https://wpvibe.ai/privacy/)
+* [WPVibe Terms of Service](https://wpvibe.ai/terms/)
 
-Every change your AI makes over MCP triggers a smart notification in your browser with a direct link to view or edit the updated content. The notification knows whether you are in the WordPress admin or on the frontend and adapts the link, so your workflow is never disrupted while your AI works in the background.
-
-= One-Click WordPress MCP Authorization =
-
-Connecting your WordPress site to an MCP server should take seconds. No application passwords typed by hand, no API keys copied between tabs: provide your site URL, click the authorization link that appears in your WordPress admin, and approve the connection. Credentials are encrypted with AES-256-GCM and stored securely on Cloudflare-hosted WPVibe servers. One click, done.
-
-= WordPress MCP Server for Every Use Case =
-
-Whether you are a blogger, a developer building WordPress themes, or an agency managing client sites, WPVibe works through whichever MCP client you already use.
-
-<strong>Bloggers and Content Creators</strong> write and publish posts, manage media, organize categories and tags, and update site settings through conversation with Claude, ChatGPT, or any MCP assistant.
-
-<strong>WordPress Developers and Designers</strong> browse and edit theme files with a safe draft-preview-publish workflow, or build classic themes from scratch, directly from Cursor, Claude Code, or your favorite MCP client.
-
-<strong>Agencies and Site Managers</strong> connect every client site and run updates across all of them from one panel, use the Abilities API to work with installed plugins, and turn on white label mode (free on every plan) so clients see a clean wp-admin while you manage the site through your AI.
-
-= Full WPVibe MCP Server Feature List =
-
-* One-click WordPress MCP server connection with AES-256 encrypted credential storage and OAuth magic-link sign-in (no passwords typed into chat)
-* AI content management: posts, pages, media, categories, and tags through conversation, with surgical find-and-replace edits in posts, meta, and options
-* Fleet updates: update plugins, themes, and WordPress core across every connected site from one panel, with a recheck before and a version verification after each update
-* WooCommerce management: review the store and bulk-edit products, prices, stock, and descriptions
-* Page builder integrations: Elementor, Bricks, Breakdance, Beaver Builder, and Divi through each builder's own save pipeline
-* Human-in-the-loop approvals with a dry-run preview, plus an append-only Approval Log in wp-admin
-* Full WordPress REST API and Abilities API access as MCP tools, including custom post types and plugin routes
-* WP-CLI style commands (plugins, themes, users, comments, options, database) through native PHP dispatch, no shell required
-* Theme editing with a draft-preview-publish workflow, sandboxed file operations, PHP syntax validation, and a classic theme builder
-* Media uploads from URLs and Unsplash stock photo search
-* Works with Claude Desktop, Claude on the web, Claude Code, ChatGPT, Cursor, Windsurf, OpenCode, and any MCP-compatible AI agent
-* On-demand skills that teach your AI the right approach for each WordPress task, and smart live-reload notifications in wp-admin
-
-= Third-Party Service =
-
-This plugin connects to the WPVibe service at [wpvibe.ai](https://wpvibe.ai) to relay requests between your AI assistant and your WordPress site over the Model Context Protocol. When you connect your site, a WordPress application password is created and encrypted with AES-256-GCM on WPVibe servers hosted on Cloudflare. All communication between the plugin and the WPVibe MCP service occurs over HTTPS.
-
-No data is collected, tracked, or shared with third parties beyond what is necessary to relay your AI assistant's MCP requests to your WordPress REST API. Your content stays on your WordPress server.
-
-On WPVibe's own authorization page (the Approve screen an authorize link opens), if your site's REST API answers the approval request with a firewall page or no response, the plugin reports that outcome to the WPVibe service (the HTTP status, whether the answer was a page or JSON, and the security vendor if recognised; never page content) so support can see what blocked the connection. Nothing is reported on a successful approval.
-
-* [Privacy Policy](https://wpvibe.ai/privacy/)
+To report a security issue, email security@wpvibe.ai.
 
 = Third-Party Libraries =
 
-WPVibe bundles two third-party libraries:
+WPVibe bundles three third-party libraries:
 
 * **Alpine.js** v3.15.12, MIT License, [https://alpinejs.dev/](https://alpinejs.dev/), included at `starter-themes/classic/assets/js/alpine.min.js`. Used as the interactivity layer (modals, dropdowns, tabs, accordions, sliders) for AI-generated classic themes. Not loaded outside scaffolded themes.
+* **Tailwind CSS browser build** (@tailwindcss/browser) v4.3.3 by Tailwind Labs, MIT License, [https://github.com/tailwindlabs/tailwindcss](https://github.com/tailwindlabs/tailwindcss), included at `assets/js/tailwindcss-browser.min.js`. Styles the draft theme preview while you build a Tailwind theme. Loaded only on draft previews of WPVibe Tailwind themes; published themes use compiled CSS instead.
 * **svg-sanitize** (enshrined/svg-sanitize) v1.0.0 by Daryll Doyle, GPL-2.0-or-later, [https://github.com/darylldoyle/svg-sanitizer](https://github.com/darylldoyle/svg-sanitizer), included at `third-party/svg-sanitize/` with its PHP namespace prefixed so it cannot clash with other plugins that bundle it, such as Safe SVG. Used to clean SVG files before WPVibe writes them to a draft theme or adds them to the Media Library.
 
-= Built by SeedProd =
+= About WPVibe =
 
-WPVibe is built by the team behind [SeedProd](https://www.seedprod.com/?utm_source=wprepo&utm_medium=link&utm_campaign=liteplugin), the most popular WordPress landing page and theme builder plugin, trusted by over 1 million WordPress websites. We have been building WordPress tools since 2012.
+WPVibe is a product of SeedProd LLC, the team behind [SeedProd](https://www.seedprod.com/?utm_source=wprepo&utm_medium=link&utm_campaign=liteplugin). The name is WPVibe, one word: please write WPVibe rather than WPvibe, WP Vibe or VibeAI.
 
-= Better Than Custom AI WordPress Integrations =
-
-If you have connected AI to WordPress before, you have probably dealt with custom API wrappers, hand-rolled Custom GPTs, or copying content between Claude and your browser. WPVibe replaces all of that with a proper WordPress MCP server on an open standard supported by Claude, ChatGPT, Cursor, Windsurf, and a growing list of AI tools. Connect once, use any MCP client, no custom code to maintain.
-
-Unlike bundled-AI plugins that ship one model and one prompt style, WPVibe lets you bring your own AI and use whichever model reasons best for each task. Your content stays on your WordPress server.
-
-= Branding Guidelines =
-
-This plugin is a product of SeedProd LLC. The product name is **WPVibe**, one word, everywhere: the plugin, [wpvibe.ai](https://wpvibe.ai/), the documentation, and the in-product UI. When writing about it, please use WPVibe rather than WPvibe, Wp Vibe, WP Vibe, or VibeAI.
-
-= WordPress MCP Server Resources =
-
-* [WPVibe WordPress MCP Documentation](https://wpvibe.ai/docs/?utm_source=wprepo&utm_medium=link&utm_campaign=liteplugin)
-* [Privacy Policy](https://wpvibe.ai/privacy/)
+* [WPVibe Documentation](https://wpvibe.ai/docs/?utm_source=wprepo&utm_medium=link&utm_campaign=liteplugin)
 
 == Installation ==
 
 1. Upload the `vibe-ai` folder to `/wp-content/plugins/`
 2. Activate the plugin through the 'Plugins' menu in WordPress
-3. Open the WPVibe menu in your WordPress admin and click the Connect button to view setup instructions for Claude, ChatGPT, Cursor, and other MCP clients
+3. Open the WPVibe menu in your WordPress admin and click Connect to see the setup steps for your AI client
 
 For detailed setup instructions, visit [wpvibe.ai/docs](https://wpvibe.ai/docs/?utm_source=wprepo&utm_medium=link&utm_campaign=liteplugin).
 
 == Screenshots ==
 
-1. Destructive operations pause for approval right in the chat, with a dry-run preview and Approve or Decline buttons. Nothing irreversible happens without you.
+1. Destructive operations pause for your approval right in the chat, with a dry-run preview and Approve or Decline buttons.
 2. The WPVibe admin screen: install the plugin, copy the MCP server URL into your AI client, and your site is connected.
 3. Upload images from your computer through a panel in the conversation, and your AI adds them to the WordPress media library.
 
@@ -173,43 +134,49 @@ If you would rather it did not run, add `define( 'WPVIBE_DISABLE_AUTH_FALLBACK',
 
 = Is WPVibe free? Do I need another AI subscription? =
 
-The plugin is free, and the WPVibe service has a free plan that includes every tool and skill with a daily allowance of WordPress actions. You bring the AI you already use: WPVibe works with the free plans of Claude and ChatGPT, and it never charges for AI inference. Optional paid plans raise your daily WordPress action allowance, which is completely separate from your Claude or ChatGPT limits.
+The plugin is free, and the WPVibe service has a free plan that includes every tool with a daily allowance of WordPress actions. You bring the AI you already use, free plans included; WPVibe never charges for AI. Paid plans raise the daily allowance of WordPress actions, which is separate from your AI's own limits.
 
 = Which AI assistants work with WPVibe? =
 
-Any AI assistant that supports the Model Context Protocol (MCP): Claude Desktop, Claude on the web, Claude Code, ChatGPT, Cursor, Windsurf, OpenCode, and any future MCP-compatible client.
+Any MCP client. See "Works with your AI" above.
 
-= Is WPVibe a WordPress MCP server? =
+= Does this plugin change my live site directly? =
 
-Yes. WPVibe is a full Model Context Protocol server implementation for WordPress. Your AI client connects to the WPVibe MCP server, which relays authenticated requests to your WordPress REST API.
-
-= Does this plugin modify my live WordPress site directly? =
-
-For content management (posts, pages, media), changes go live immediately, just like editing in wp-admin. For theme editing, all changes happen in a sandboxed draft theme. The live site is never modified until you explicitly publish.
+Content changes (posts, pages, media) go live as soon as they are made, as they do in wp-admin; new posts are drafts unless your AI is asked to publish them. Theme file changes happen in a draft copy of your theme, and the live theme changes only when you publish it.
 
 = What authentication does WPVibe use? =
 
-WordPress application passwords (built into WordPress 5.6+). WPVibe uses a one-click authorization flow, so no passwords are typed into the AI chat. Credentials are encrypted with AES-256-GCM at rest.
+WordPress Application Passwords (built into WordPress 5.6 and later), created when you click Approve on your site's authorization screen, so no password is typed into the chat. WordPress stores its copy hashed; the WPVibe service stores its copy encrypted.
 
 = Is my WordPress data sent to third-party servers? =
 
-No. WPVibe connects your AI assistant directly to your WordPress REST API over MCP. Your content stays on your server. The only external connection is between your AI client and the WPVibe MCP server, which proxies authenticated requests to your WordPress site.
+Yes, as needed to do what you ask. Whatever your AI reads or changes passes through other services, and some of it is kept there:
+
+* The WPVibe service, which sends each request to your site and keeps your account, your site's Application Password (encrypted), records of the operations you approve or are asked to approve (which can include the content they change), and logs of your AI's requests.
+* WPVibe's relay servers, which pass requests and responses through without storing them. The same servers receive a theme's files to compile its styles, and open the SeedProd builder to save a SeedProd page.
+* Your AI provider, which receives whatever your AI reads from or sends to your site, under its own terms.
+
+WPVibe does not sell your data. Third-Party Services above lists the services that receive your site's content, with what is sent and when; the [Privacy Policy](https://wpvibe.ai/privacy/) lists the processors that receive account data, which includes your site's address.
 
 = Can the AI break my WordPress site? =
 
-WPVibe has multiple safety layers: draft theme isolation for file editing, file extension allowlists, path sandboxing, PHP syntax validation, WordPress capability checks, and WP-CLI command allowlisting. Destructive operations (mutating database queries, user deletes, plugin uninstalls, permanent deletes) pause for an in-chat approval panel with a dry-run preview before anything runs, and every approved operation is recorded in the append-only Approval Log. DELETE operations move to trash (never permanent delete), new posts default to draft status, and publishing a draft theme keeps a backup of your previous theme files so you can roll back.
+WPVibe limits what can go wrong. Your AI acts with the permissions of the WordPress user who connected. Theme edits happen in a draft copy, inside a path sandbox, with a file type allowlist and a PHP syntax check, and publishing keeps a backup of the previous theme you can restore. Commands run from a fixed allowlist. Destructive operations pause for your approval with a dry-run preview, unless an Administrator turns approvals off in wp-admin, and each one is recorded in the Approval Log. Deletes go to the trash wherever WordPress keeps one; a forced permanent delete of a post pauses for approval.
+
+= What happens to my theme backups if I uninstall WPVibe? =
+
+Uninstalling WPVibe removes its theme backups (the kept copies too), its draft theme folders, and the leftover WPVibe folders in your themes folder. A folder a site uses as its theme or parent theme stays, as do the folders of a theme whose interrupted publish or restore could not be put right, and a theme folder WPVibe set aside goes back in place when that theme's own folder is missing.
 
 = Does WPVibe work with Elementor and other page builders? =
 
-Yes. WPVibe creates and edits pages in Gutenberg, Elementor, and SeedProd, with built-in skills for each, plus dedicated Elementor endpoints for pages and Elementor Pro theme builder templates. Other builders work to varying degrees through the REST API.
+Yes. Elementor, Bricks, Breakdance and Beaver Builder pages are saved through each builder's own save code, and Elementor Pro theme builder templates are supported too. SeedProd pages are saved through the SeedProd builder itself. Divi, Gutenberg, Kadence, GeneratePress, Astra and Blocksy have built-in guides for your AI. See "What your AI can do" above.
 
 = Does WPVibe work with WooCommerce? =
 
-Yes. Your AI can review your store and create, update, and bulk-edit WooCommerce products, prices, stock, and descriptions through conversation.
+Yes. Your AI can review your store and create, update and bulk-edit products, prices, stock and descriptions.
 
 = Does WPVibe work with ACF and custom fields? =
 
-Yes. Custom fields are post meta under the hood, and WPVibe reads and writes them correctly, including on custom post types where plain REST setups often fail silently. Plugins that register meta or expose the Abilities API work automatically.
+Yes. Custom fields are post meta, and WPVibe reads and writes them on any post type, including ACF fields. Fields a plugin keeps private (keys that start with an underscore) follow WordPress's rules: they can be changed where the plugin that owns them allows it, and otherwise only by an Administrator, on a post that account can edit.
 
 = Can I connect multiple WordPress sites? =
 
@@ -217,167 +184,169 @@ Yes. Connected sites are unlimited on every plan, including the free plan. Conne
 
 = Do I need to know how to code to use WPVibe? =
 
-No. WPVibe lets you manage your WordPress site entirely through conversation with your AI assistant. No coding required for content management. Theme editing is also conversational, your AI writes the code for your WordPress theme.
+No. You ask in plain words and your AI does the work, including writing theme code.
 
 == Changelog ==
 
-= 1.19.0 =
-* Feature: WPVibe can now add SVG images to your Media Library and write SVG files in a draft theme. Every SVG is cleaned before it is saved, including for administrators: scripts, event handlers, links to other sites, embedded web pages and styles that could load or run anything are removed. A file that cannot be cleaned safely is refused, with a suggestion to use PNG or WebP instead.
-* Improvement: SVG uploads are allowed for that one file only. Your site's own upload settings do not change, so SVG uploads in wp-admin work exactly as before.
-* Improvement: SVG images added to the Media Library get their width and height from the file, so they show at the right size in the editor and as featured images.
+= 1.25.1 =
+* Security: Turning a plugin on through WPVibe now waits for your approval, whether it's installed with --activate, reinstalled with --force --activate, or activated afterwards with plugin activate. An approval for plugin activate covers only the version it showed. Thanks to 7ASecurity for the report.
+* Fix: Administrators can read Advanced Product Fields' product settings through WPVibe again. Post meta reads now accept anyone who can edit the post.
+* Fix: Search and replace on tables with a two-column key no longer stops early when many rows match only inside a secret.
+* Fix: The search and replace preview reads large page-builder values in smaller batches, so very large rows no longer end it with a server error.
+* Fix: Search and replace skips a stored value that refers to itself, rather than walking it until the server times out.
+* Fix: Reading a page's HTML on a site behind a server password now reports the password rather than returning its login page as the page.
+* Hardening: Reading a WPForms form or one of its revisions hides the form's secret settings, such as webhook tokens and payment keys, and an update that carries the mask back is refused.
+* Hardening: Database queries hide the content of a WPForms form whose settings hold a secret.
+* Hardening: Database queries hide Wordfence Login Security's two-factor secrets and recovery codes, and another WordPress install's post meta when two sites share one database.
+* Hardening: Content search and edit on post meta hide a secret-named value, as post meta reads do, and refuse an edit that carries the mask back.
+* Hardening: The approval preview of a database write no longer reads plugin secret tables or post meta, which database reads hide.
+* Hardening: Saved WPForms form templates hide their secret settings as forms do, in post reads and content search and edit, and an edit that carries the mask back is refused.
+* Hardening: Listing posts with a search term is refused for WPForms forms, form templates, Customizer drafts and revisions, whose stored content holds settings WPVibe hides, so a search can't be used to guess them.
 
-= 1.18.0 =
-* Feature: new WP-CLI command theme mod get reads one or more theme settings by name, or all of them with --all. Settings that are not set come back empty, and values keep their stored types.
-* Feature: cache purge now clears Super Page Cache (its own cache and the Cloudflare cache it manages) and Rank Math's sitemap cache, so an updated sitemap shows right away.
-* Improvement: when no supported cache plugin is found, cache purge now says a cache plugin WPVibe does not support may still hold the page, and to purge it from that plugin's settings.
-* Improvement: the connection check now spots a second login (HTTP Basic Authentication) in front of WordPress. That login makes WordPress refuse to approve the connection, so the check now tells you to turn it off before you connect, instead of showing all green and failing at the Approve step.
-* Improvement: the site information WPVibe reads now includes the WordPress address, so WPVibe can warn you when a site was connected under a different address than WordPress uses. Such a connection makes signed approvals fail.
-* Fix: the draft theme preview no longer changes the layout of themes WPVibe did not build, such as Astra. The preview was loading WPVibe's own styling tools on every draft, and on WooCommerce stores they turned a 4 column product grid into a row of narrow cards. They now load only for WPVibe themes. Your live site was never affected.
-* Hardening: the one-time sign-in link WPVibe uses to open the SeedProd builder can now be used exactly once, even if two requests arrive at the same moment. This holds on sites with a persistent object cache such as Redis or Memcached too. Links still expire after two minutes.
-* Hardening: when a security plugin has turned off file editing, WPVibe now tells your AI to ask you before changing that setting, instead of suggesting it turn file editing back on itself.
-* Fix: on Divi sites, editing a post's text through WPVibe now also clears Divi's saved excerpt, so category archives and the blog index show the new wording right away. Editing a Theme Builder header, footer or body layout the same way now refreshes the styles of the pages that use it, so a module newly added to the layout shows with its full styling.
-* Fix: on Divi sites, pages, posts and projects that the AI updates through the WordPress REST API now get the same excerpt refresh, so category archives and the blog index show the new wording instead of an old saved copy.
-* Fix: on hosts that do not allow WordPress to create PHP files (WP Engine and some other managed hosts), creating a draft theme or a classic theme now says so and that changing file permissions will not help, instead of a bare "Failed to copy file". Other copy and write failures now include the reason PHP gave, with paths shortened to start at wp-content.
-* Fix: when creating a draft theme or a classic theme fails partway, the message now says whether the partial folder was removed, and names it if it could not be.
-* Fix: when WPVibe's record of a draft theme outlives the draft folder itself (the folder was removed by hand, by the host, or by an interrupted operation), creating a draft no longer fails with a conflict that no tool could resolve. Create draft theme and delete draft theme now clear the leftover record and continue. They only do this when nothing exists at the draft folder's path, so no files are ever deleted, and the live theme is never touched.
-* Fix: when a draft folder from an earlier WPVibe draft is still on disk but its record was lost, creating a draft of the same active theme takes that folder back as the draft (no files are changed) instead of refusing. In any other case both create and delete name the folder and leave it untouched, instead of saying there is no draft.
-* Improvement: previewing, publishing or editing a draft whose folder is gone now names the missing folder and the one step that recovers, instead of returning a preview link to a theme that no longer exists.
-* Fix: two theme file edits sent at the same moment (for example an edit and a preview on the same draft) no longer fail with a "could not exclusively lock" conflict. The second one now waits up to 5 seconds for the first to finish, then runs.
-* Fix: when WPVibe cannot lock the themes folder, the message now says why and whether retrying helps: another operation still running, no write access to the .wpvibe-draft.lock file in the themes folder, a server that does not support file locking, or a lock file replaced by a symbolic link. Each one names the lock file.
-* Fix: adding an image from a URL that returns a web page (an error, login or hotlink protection page) instead of the image now says the URL did not return an image and names what it returned, such as text/html. It no longer says your site does not allow .jpg files. When the image really is a type your site does not accept, the message names that type instead of the one in the URL.
-* Fix: theme mod list on a theme with no saved settings no longer returns one empty row.
-* Fix: the approval error messages can now be translated.
+= 1.25.0 =
+* Feature: On sites running WP 2FA 4.3 or later, the WPVibe settings page now says when WPVibe's Application Passwords may log in without a second factor, and the site owner can turn that exception off, or back on, with one button. On a multisite network, only a network administrator can turn it back on.
+* Feature: Beaver Builder pages keep the layout a save or merge replaces as a revision, and your AI can put it back.
+* Feature: When your AI opens a page, it learns whether live reload is on for the connected account.
+* Fix: Administrators can find and read WPForms forms through WPVibe again. Changes to a form go through WPForms' own abilities, so a direct edit can't break the form or skip WPForms' switch for AI changes, including while WPForms is inactive.
+* Fix: Check site connectivity no longer ends with "This check expired or already ran" on hosts whose object cache isn't shared between PHP workers.
+* Fix: A database query that stops early on an error no longer leaves its transaction open.
+* Fix: An Elementor save that Elementor refuses now reports an error, instead of success with nothing saved.
+* Fix: Uploading media says when the site's storage is full or its temporary folder can't be written, instead of blaming the URL.
+* Fix: Your AI can edit Additional CSS with the same rights the Customizer asks for, and the CSS stays where the Customizer keeps it.
+* Fix: A database query refused for its quoting, character set or trailing comment says which, with advice, instead of "Multiple SQL statements".
+* Fix: On the Themes screen, a WPVibe draft theme no longer shows Activate and Live Preview buttons that do nothing, and a note says what it is.
+* Fix: Restoring a theme says when what came back is a leftover folder rather than a publish's backup.
+* Fix: Restoring a theme backup on a server with PHP's openssl_decrypt or hash_hkdf turned off says the backup can't be read on that server, instead of calling it damaged.
+* Fix: Listing files in a wp-content folder that doesn't exist names the folders that are there, so your AI can find the right path.
+* Fix: Search and replace no longer repeats a replacement inside a value whose objects point back to each other.
+* Hardening: Database queries hide the secrets in another WordPress install's options and users tables when two sites share one database, as they already do for this site's own tables, and refuse to read those tables in another database.
+* Hardening: Database queries hide Wordfence's keys, WooCommerce webhook secrets and saved payment tokens.
+* Hardening: Theme mod reads and user, post and term meta reads hide the same secrets that option reads hide, and so do database queries on post meta.
+* Hardening: Customizer drafts show their theme mod and option secrets masked, as theme mod and option reads do, and an edit that carries the mask back is refused.
+* Hardening: Reading a term's meta with an empty or "0" key asks for a key instead of returning all of the term's meta.
+* Hardening: On sites running WP 2FA 4.3 or later, WPVibe applies WP 2FA's block on API logins itself when another plugin looks up the user early, so an Application Password that isn't WPVibe's is refused for a user with two-factor login.
+* Hardening: Publishing a draft theme stops the first time if the live theme changed since the draft was made, so those changes aren't overwritten unnoticed.
+* Hardening: Theme commands take exact folder names only, refuse paths, and won't delete a theme holding a symlink or a folder the live theme uses.
+* Hardening: Deleting a post meta value with --force and an empty value waits for approval, like deleting every row.
+* Hardening: Search and replace refuses to rename an option into or out of a secret name.
+* Hardening: Secret masks show none of a password, and also cover camelCase names, passphrases, credentials, auth codes and case-sensitive database collations.
+* Hardening: Theme backups no longer take in zips from the old plain backup folder, and a leftover backup kept beside a complete one can no longer be renamed into one a restore picks.
+* Hardening: Hiding secrets in option reads, option lists and search and replace shares one time limit per request, so options with deeply nested values can't stall the site.
+* Hardening: Theme publish, rollback and restore messages name theme folders from wp-content/ instead of the full server path.
+* Hardening: Searching a WPForms form's content hides its secret settings, such as webhook tokens and payment keys, as database queries do.
 
-= 1.17.5 =
-* Fix: a db query SELECT whose quoted text contains a write word (for example 'delete' in a value, or REPLACE(name, 'a', 'update')) no longer asks for approval and then refuses to run. A statement that starts with SELECT, SHOW, DESCRIBE or EXPLAIN SELECT is a read and runs as one.
-* Hardening: a db query that calls SLEEP, BENCHMARK, GET_LOCK or RELEASE_LOCK now needs approval, and read queries stop after 30 seconds instead of holding a database connection open.
-* Fix: the db query statement is sent to MySQL exactly as typed. Quote marks inside the statement are quote marks to MySQL and can no longer be turned into extra SQL.
+= 1.24.3 =
+* Fix: Publishing a draft theme no longer runs into the host's time limit on servers without PHP's sodium extension. Theme backups there are now encrypted with OpenSSL, which takes well under a second for most themes instead of up to minutes. On those servers, large backups made by older versions can still be slow to restore, and a backup made by 1.24.3 can't be restored after downgrading to an older version.
 
-= 1.17.4 =
-* Fix: the site information request no longer fails with a server error on sites where WordPress has not loaded its plugin helpers for REST requests (seen on WordPress 6.4). Approvals on those sites could not complete because WPVibe could not read the plugin version.
-* Fix: when a draft theme has been activated as the live theme, the draft conflict message now says so, names both themes, and explains how to recover, instead of telling you to continue editing a draft that WPVibe will not touch.
-* Improvement: the connection check message for a password gate in front of WordPress (staging protection or HTTP Basic Auth) now tells you to let the WPVibe relay IP address through the gate and links to where that address is listed.
+= 1.24.2 =
+* Fix: Administrators can edit Advanced Custom Fields values through WPVibe again, on posts they can edit, as they can in wp-admin. Since 1.24.1 these edits were refused with Advanced Custom Fields 6.8.11 and later. The account needs the unfiltered_html capability, so on multisite only Super Admins can; taxonomy fields that save to the post's terms stay with wp-admin. Other roles are pointed to the post's editor in wp-admin.
+* Fix: Administrators can edit the site's Additional CSS through WPVibe again, refused since 1.24.0. As in the Customizer, on multisite only Super Admins can.
+* Fix: A database query on a large options table answers in seconds instead of running on the server for minutes. When checking every candidate row for secrets takes too long, those rows are masked instead.
+* Fix: The connection check's Second login row says where the HTTP Basic login came from: your host's password protection, a login your browser saved for this site, or a plugin or custom code that tells WordPress the site is behind one. It no longer always blames your host.
+* Fix: On Appearance > Themes, a WPVibe draft theme says it is a working copy and how to preview or publish it.
+* Hardening: Draft theme error messages show fewer server folder paths, and a draft whose record failed to save can be retried.
+* Fix: The plugin's display name is now Vibe AI, as the WordPress.org Plugins Team asked. The plugin, its slug and its updates are unchanged.
 
-= 1.17.3 =
-* Fix: Administrator accounts can read and edit protected (underscore-prefixed) meta through content edit and content search, matching what the CLI already allowed. Keys a plugin guards with its own auth callback stay refused, with a message that names the owning plugin's path.
-* Fix: updating WPVibe from within WPVibe no longer fails with an undefined function on sites where the automatic updater runs outside wp-admin.
-* Fix: a staging or cloned site no longer displays the production site's verified connection status; saved connection observations are tied to the site address.
-* Fix: saving through Bricks, Breakdance, Elementor and Beaver Builder keeps a page template the active theme no longer offers instead of resetting it to default.
-* Fix: a draft theme copy that fails partway is cleaned up, and a leftover draft directory that is an unmodified partial copy is removed automatically; anything else is named so it can be removed by hand.
-* Hardening: search-replace refuses to rename an option into or out of a protected name, or to a non-ASCII name. Background operation records are signed and any record not written by WPVibe on this site never runs.
+= 1.24.1 =
+* Security: WPVibe's settings commands and database queries keep passwords, API keys, salts and tokens out of what they show your AI. Option and transient reads mask secret fields inside a setting, such as an SMTP password or a payment gateway key. Database queries read this site's options, users and user meta tables with those values masked, and search-replace skips secrets: it does not search, count or name them. Reading WooCommerce API keys through a database query needs your approval.
+* Security: An Author connected through WPVibe can no longer write protected custom fields, such as Elementor's page data, by adding a backslash to the field name. The post, term and user meta commands check the key the same way.
+* Hardening: Protected custom fields follow WordPress's own permission checks for every role, Administrators included, unless an Administrator forces the write on a post they can edit. Writing a page builder's raw layout needs the unfiltered_html capability.
+* Hardening: The page builder save routes, media uploads, ability runs and WPVibe's background update and job routes check the post, ability or one-time token they act on before running.
+* Hardening: Theme backups are encrypted with a key kept in your database and tied to their theme, so a backup downloaded from uploads is useless on any server, nginx included. Backups made by 1.24.0 are encrypted the next time wp-admin loads.
+* Fix: A theme publish or restore that stops part way is finished or undone the next time an administrator opens wp-admin. Theme folders a publish left behind are kept as backups before they go, on multisite too.
+* Fix: Publishing a draft theme on multisite follows the network's allowed themes, as switching themes does.
+* Fix: An approved operation whose first run never recorded an outcome is no longer run a second time; WPVibe asks your AI to check its effect first.
+* Fix: Bricks saves keep the layout they overwrite as a revision, and restoring that revision puts the layout back.
+* Fix: The Approval Log and operation records no longer query a missing table or print database errors, and create their tables again when they go missing.
+* Fix: When a plugin or setting turns off Application Passwords for the REST API only, the WPVibe page and connection check say so and offer Allow for WPVibe, instead of passing the check while every connection failed.
+* Fix: White label turns on WPVibe auto-updates only where your account may change plugin updates.
+* Fix: The readme lists the outside services that receive your site's content, from the plugin or from the WPVibe service, with what is sent and when, and says WPVibe is not affiliated with the WordPress Foundation, Anthropic, OpenAI or the other third-party products it names.
 
-= 1.17.2 =
-* Fix: Signed operation approvals recover from stale per-site proof keys after updating, without reconnecting the site.
-* Fix: creating a classic theme preserves existing unpublished drafts and refuses conflicting files instead of replacing them.
-* Fix: interrupted draft creation cannot overwrite leftover draft files on retry. Failed deletion retains the draft record for recovery.
-* Fix: publishing a new classic theme keeps its name and accurately reports whether a previous theme was backed up. Apostrophes in new theme names no longer break generated PHP.
-* Hardening: draft creation, editing, publishing and deletion coordinate their file changes. Unsafe paths and drafts manually activated as the live theme are refused.
-* Hardening: authenticated safety checks let WPVibe verify draft-preservation support before enabling new classic-theme creation.
+= 1.24.0 =
+* Feature: Each user can now turn off live reload for themselves, on the WPVibe page or on their own Profile page. With it off, your browser stays on the page you are viewing while your AI edits the site, instead of jumping to each post it changes.
+* Feature: Your AI can now set a post's custom fields in the same step that creates or updates the post, instead of one call per field. Protected fields are still refused, and nothing is written when one is included.
+* Fix: When WordPress would strip scripts or styles from a post because the connected user is not allowed unfiltered HTML, WPVibe now refuses the edit and says why, instead of saving the post with them removed.
+* Fix: On a connection whose WordPress user is not an Administrator, WPVibe's refusals now point your AI to the REST routes for content, and say how to reconnect as an Administrator for admin-only work, instead of suggesting WP-CLI or a plain reconnect.
+* Fix: After a theme publish, when your front page answers with an empty or cut-short page, WPVibe now says it could not confirm the theme works, instead of reporting it as healthy.
+* Feature: When you publish a draft theme, WPVibe now keeps the previous theme as a protected zip under uploads instead of a theme folder, and your AI can put it back with `theme restore-backup`. Running it again undoes the restore. Existing backup folders become zips.
+* Hardening: Turning on Angie's Super Admin mode through an option change now asks for your approval first. Turning it off stays free.
+* Hardening: Your AI can no longer read or change the API keys WordPress keeps for AI providers in Settings > Connectors, or Akismet's API key.
+* Hardening: Edits now check the capabilities of the post, template or theme being changed, not only Administrator access. Theme switches follow the network's allowed themes on multisite, and white label no longer changes network-wide auto-updates for a site administrator.
+* Fix: WPVibe's activity log and approval records tables are now recorded as installed only once they exist, and a failed install is retried.
+* Fix: The readme now describes what passes through the WPVibe service, its relay servers and your AI provider.
 
-= 1.17.1 =
-* Fix: saving Elementor data into an existing draft page or template no longer publishes it. The post keeps its status unless you ask for a change.
-* Fix: Allow for WPVibe now applies to the Approve click itself. Sites where a security plugin turns off Application Passwords passed the connectivity check but still refused the approval; both now agree.
-* Fix: WP-CLI commands that spell an apostrophe inside a single-quoted value the POSIX way (closing quote, backslash apostrophe, reopening quote) now reach the handler byte for byte, and post meta values keep their backslashes. Shortcode values written that way lost their quotes. Two backslashes outside quotes now collapse to one, as in a shell.
-* Security: the background-run and self-update hand-off records can no longer be written with option add, option update, option patch, or raw SQL sent by an AI, so a seeded record cannot start a run through the public loopback route. Reading them for status still works.
-* Fix: editing a page whose saved template no longer exists (theme switched, builder canvas template with the builder off) failed with "Invalid page template" and a misleading crash hint. Content edits and post updates now leave the stored template alone.
-* Security: wp-content diagnostic reads redact the connection proof key and bare 64-character hex secrets that a failed database write can leave in debug.log.
-* Hardening: the Allow for WPVibe setting can no longer be changed through WP-CLI commands sent by an AI; only the button on the WPVibe page changes it.
+= 1.23.0 =
+* Feature: Before your AI saves over a published Elementor page, WPVibe now keeps the page as it was as a WordPress revision, with its layout and page settings. If the change is not what you wanted, your AI can put the page back from that revision. If your site keeps no revisions for the page, your AI is told the save cannot be undone.
+* Fix: In white-label mode, WPVibe's row now shows on the Plugins screen while an update is available, so WordPress's "new version available" line appears. The row hides again once WPVibe is up to date.
+* Fix: The draft preview banner now says anyone with the preview link can see the draft until the link expires, instead of "Changes are only visible to you".
+* Fix: When Approve on the connect page fails with WordPress's "Cookie check failed", WPVibe now says why and how to get past it: reload the page and approve again, try a private window, or exclude wp-admin and /wp-json/ from your cache or CDN.
+* Fix: The connection check names SeedProd as the page answering instead of the WordPress API only when SeedProd's coming soon or maintenance page is what answered, not just because the mode is switched on.
+* Fix: When your AI deletes a post on a site with the trash turned off, it is now told the post was deleted for good, not moved to the trash.
+* Fix: When your AI is refused a write to an SEO plugin's field (Rank Math, Yoast SEO or SEOPress), it is now told whose field it is and how to make the change you asked for, instead of dropping it. For All in One SEO, it is pointed to the way that plugin stores its data.
+* Fix: When a signed approval does not match your site, WPVibe can now tell whether your host rewrote your site's address (as on some temporary domains) and say so, instead of a general mismatch error.
+* Fix: When your AI adds an image from a URL that WordPress downloads with its transfer framing still in the file, WPVibe now refuses it and says to use a direct link to the image, instead of adding a broken image to your Media Library.
+* Fix: When your AI searches a page's Elementor data or other stored settings for text with accented or non-English letters, it now finds it, and it is told when the field it searched does not exist.
+* Hardening: When your AI reads a file on your site, WPVibe now also hides Google and Gemini API keys, and keys passed in a link's key= parameter.
 
-= 1.17.0 =
-* New: Four-step setup page. Add WPVibe to your AI, connect the site with one prompt, and confirm with a read. Steps turn green on their own as WordPress approves and your AI reads the site.
-* New: Check site connectivity tests the site from inside and out before you open your AI: HTTPS, Application Passwords, a staging password gate or REST-blocking plugin, a maintenance page answering the API, a host that strips the Authorization header, and WPVibe reaching the site. Failures name the cause and the fix; the report carries the exact Cloudflare rule when a firewall is challenging WPVibe.
-* New: Allow for WPVibe permits Application Passwords for WPVibe requests only when a security plugin turns them off site-wide.
-* New: A signed confirmation when your AI completes its first read, plus a copyable report for support.
-* New: Administrators can read wp-content files for diagnostics (read-only, secrets redacted, audited); wp-content writes remain blocked.
-* New: The dashboard widget shows the same connection status as the setup page, with a Check connection link.
-* New: The setup page says when the site address is http:// and WPVibe needs https://, and links to Security and the DPA in the footer.
-* Change: Sites already connected read as connected from their recent activity after updating. Nothing to redo.
-* Fix: The approval page explains when this WordPress account cannot create Application Passwords, or has them disabled, instead of a generic error.
-* Fix: Check site connectivity runs when wp-admin is open at a different address than the site URL, such as with or without www.
-* Fix: live reload polling is bounded with timeout and backoff and stops after repeated failures instead of polling forever.
-* Hardening: reconnecting keeps the existing Application Password until the replacement verifies; the browser-approved credential can seed the proof key only once.
-* Fix: proof key provisioning, reset and rotation work on SQLite-backed sites (WordPress Studio, Playground, the SQLite integration plugin).
+= 1.22.1 =
+* Fix: When someone else has an Elementor page open in WordPress, your AI's save now waits instead of overwriting their unsaved changes. Your AI is told who is editing the page and to try again once they have saved or left the editor.
+* Fix: When a plugin install or update fails, your AI now sees which file failed, WordPress's error code and the upgrader's log, not only "Could not copy file.". On hosts such as WP Engine that refuse PHP file writes outside wp-admin, it asks you to update in wp-admin instead of retrying.
+* Hardening: The upgrader log your AI sees after a failed install or update now keeps only the site name of a download link, which for a premium plugin can carry its license key, and shows file paths inside WordPress instead of the server's full path.
 
-= 1.16.5 =
-* Fix: publishing Tailwind themes now collects source files in one request, reducing host rate-limit errors on themes with many templates.
-* Hardening: publishing stops if source files cannot be collected completely or if the draft changes during preparation, preventing incomplete or stale compiled styles from going live.
+= 1.22.0 =
+* Feature: Your AI can now make several changes to one post, setting or field in a single edit, saved together as one revision. If any change does not match, nothing is saved and your AI is told which one failed.
+* Feature: Elementor's own AI abilities (Elementor 4.3 and later) now work through WPVibe even when Elementor's MCP setting is off. The setting stays as you left it for everything else, including Elementor's own MCP connection.
+* Feature: Before saving an Elementor page, WPVibe now checks every element with Elementor's own rules: unique ids, widgets that are installed and active, and Elementor 4 settings in the right shape. A page with problems is not saved, and your AI is told which element to fix. Your AI can also check a page without saving it.
+* Feature: WPVibe now keeps your site's last few PHP fatal errors for 7 days, with the plugin or theme that caused them, so WPVibe can tell why a site fails even when it cannot sign in. It keeps PHP's own error text, file names inside WordPress, memory use and your WordPress, PHP and active plugin versions: no stack traces, values or request data. The connection check on the WPVibe page shows the latest one.
+* Fix: WPVibe connects again on sites running WP 2FA 4.3.0, which blocked Application Password logins for every user with two-factor set up. Only WPVibe's own password, on a WPVibe request over HTTPS, gets through. WP 2FA's lockout and every other password stay as they were.
+* Fix: When WPVibe's draft theme record holds a value no draft action accepts, such as "none", every draft action used to fail. Deleting the draft now clears that record, and only when nothing exists at that path, so no files are deleted.
+* Security: Theme delete and update, and their approval preview, now refuse a theme name that is a path (a slash, a backslash, "." or ".."). Until now an approved theme delete given such a path could remove a folder outside your themes folder.
+* Hardening: A search-replace that runs without an approval showing that exact change, such as a fleet run, now leaves out tables that hold code or keys (Code Snippets, Header Footer Code Manager, Wow Coder, WPVibe's own records and WooCommerce API keys), and never changes a post's type or a term's taxonomy. A search-replace you approved still covers them.
 
-= 1.16.4 =
-* Fix: approved long-running commands (a live `search-replace`, mutating `db query`) no longer depend on WP-Cron to run in the background. On some hosts WP-Cron never fires, so from 1.16.0 to 1.16.3 those commands could sit for 30 minutes and then report an unknown outcome without ever running. The request now answers immediately and keeps running the command in the same PHP process after releasing the connection (PHP-FPM and LiteSpeed); where PHP cannot release a connection early, the site hands the job to itself over a one-time token, and where it cannot reach itself either, the command simply runs inline. Jobs that an earlier version left queued for WP-Cron are expired if that cron ever fires, never run late.
-* Fix: a fatal error during a background run (memory, an engine time limit that could not be lifted) is now recorded in the operation receipt instead of leaving it open.
-* Fix: `plugin update vibe-ai` (WPVibe updating itself) uses the same hand-off and no longer depends on WP-Cron either.
+= 1.21.7 =
+* Fix: When your AI tries to delete the folder of a WPVibe draft theme, it is now refused and pointed to discarding the draft instead, so WPVibe is never left pointing at a draft that no longer exists. A publish that moved the draft live but could not restore its theme name no longer leaves that stale draft record behind either.
+* Fix: With "Allow for WPVibe" on, the WPVibe page now explains that while a security plugin turns Application Passwords off, only a password WPVibe created gets through. If your account has none yet, it says so and how to connect.
+* Fix: On sites where another plugin turns on strict database error reporting, a database query from your AI with a mistake in it now returns the SQL error instead of WordPress's critical error page, and no longer leaves a read-only transaction or time limit open.
 
-= 1.16.3 =
-* Fix: sites on XSERVER with the WAF "Command" rule enabled can connect again. That rule blocks any URL containing "ping", which was the name of the route WPVibe checks before connecting. The check now also answers at /wpvibe/v1/health, and the plugin's own self-update loopback moved off that word too. The /ping route stays for older connections.
+= 1.21.6 =
+* Fix: wp-admin no longer offers Activate or Live Preview on a WPVibe draft theme, which locked every draft change once active. A switch to a draft from anywhere else puts the site straight back on its theme and says how to preview or publish the draft instead.
+* Fix: Asking your AI to search or edit a post that does not exist now says the post does not exist, instead of reporting a missing permission and asking you to reconnect.
+* Fix: When Approve is refused because the request is not a plain browser login, the message now names the cause (an Application Password, a server password such as HTTP Basic Auth, or an extra header) and how to get past it.
+* Fix: On white-labelled sites with "Dangerously bypass approvals" on, the warning banner now turns it off in place. Your AI can turn the setting off for you too, but never on.
+* Fix: When your AI cannot make a draft copy of your theme, it now says why and what to do: a theme the host links in from elsewhere (as on WordPress.com), a link inside the theme, a themes folder WordPress cannot write to, or a draft record the database did not keep. It used to say only that the existing draft was preserved.
+* Fix: Connecting a site now tells WPVibe which way WordPress created the connection's password, to help trace connections that fail.
+* Hardening: Before WPVibe first changes a post's title or content, WordPress keeps a revision of the original, so the first AI edit can be undone. When revisions are off for that post, your AI is told the change cannot be undone.
 
-= 1.16.2 =
-* Fix: on sites that lock the file editor (DISALLOW_FILE_EDIT or DISALLOW_FILE_MODS), the read-only theme tools work again: listing files, reading a file, previews, and page HTML. Reads come from the draft theme when one exists and otherwise from the active theme, so a site can be inspected before an edit is proposed. Writes and draft creation stay locked.
-* Improvement: the reminder that deactivating or deleting WPVibe does not disconnect the site has moved off the Plugins screen and onto the WPVibe settings page, shown once the site is connected. The confirm on Deactivate stays.
-* Hardening: once a site has a proof key, the routes that require one refuse a request without it instead of falling back to plain authentication, including the window between a reconnect and the first signed call.
-* Hardening: after a reconnect, only the application password that reconnect created can register the next proof key, so a credential entered by hand cannot seed one.
-* Hardening: the proof-key options are blocked from `option get`, `option update`, and `option delete`.
+= 1.21.5 =
+* Fix: Approve now connects on sites whose REST API address answers "not found". It retries through the ?rest_route= address, which those sites still answer, and the help notice names the address it tried.
+* Fix: The connection check no longer fails on sites running LiteSpeed Cache, which could serve an earlier check's answer. WPVibe now tells LiteSpeed Cache not to cache it.
+* Hardening: A search-replace that runs without an approval showing that exact change, such as a fleet run, now leaves WPCode and Elementor code snippets unchanged and says so. A search-replace you approved still changes them.
 
-= 1.16.1 =
-* Fix: uploading a file type WordPress does not allow (or an empty file) now says so, with the extension and where to allow it, instead of reporting a filesystem error that sent people checking folder permissions.
-* Fix: reading a translated page's HTML on a WPML site with language directories now returns that language's page instead of the default one.
-* Feature: the WPVibe row on the Plugins screen explains that deactivating or deleting the plugin does not disconnect the site or revoke its application password, with links to do both, and a confirm on Deactivate says the same before the plugin's code stops running.
-* Fix: `comment create` now applies WordPress's comment filtering for authors who lack the unfiltered_html capability (non-super-admins on multisite, sites with DISALLOW_UNFILTERED_HTML), matching what core does for those users.
+= 1.21.4 =
+* Fix: SeedProd pages your AI saves compile again on sites where other plugins run background tasks, such as Action Scheduler, while the page is saved. The builder sign-in now refuses those requests instead of signing itself out, so the save goes through.
+* Fix: WPVibe's update notices show in wp-admin even when WPVibe is hidden from admins.
+* Hardening: The draft theme preview loads Tailwind from the plugin instead of a CDN.
+* Security: The readme now explains that requests to your site may pass through WPVibe's relay servers, and how to report a security issue (security@wpvibe.ai).
 
-= 1.16.0 =
-* Feature: WPVibe can now update itself through your AI assistant. `plugin update vibe-ai` schedules the update to run out-of-band (the same model WordPress core uses), so the connection serving the request is never the one replacing the plugin's files. Where available, WordPress's automatic updater runs it, with its post-update fatal check and rollback for active plugins. Progress and the outcome are recorded in a status option your AI can read back.
-* Feature: `plugin auto-updates enable|disable|status` commands, matching real WP-CLI behavior, so your AI can enroll any plugin (including WPVibe) in WordPress auto-updates. Also fixes auto-update enrollment on multisite, where the setting lives in a network option.
-* Feature: `theme update --all` with `--exclude` and `--dry-run`, and multiple theme slugs in one command, matching the plugin update family.
-* Feature: `--expect-version` on `plugin update` and `theme update` (a WPVibe extension): the update refuses if the available version is not the one you named, closing the race where a newer release lands between review and execution.
-* Fix: publishing a draft theme whose functions.php fatals now rolls back to the theme the site was actually running, and only ever activates a theme that is really installed, instead of leaving the site pointed at a directory that no longer exists.
-* Fix: raw SQL that writes to a protected identity table (users, usermeta, blocked options), including through a JOIN from another table, is now refused when submitted instead of after a human approves it, and the refusal names the protected table.
-* Fix: `theme install --version=<version>` now installs the version you asked for. The themes API ignores a version argument, so the flag was silently dropped and the latest release was installed instead; an unavailable version is refused by name.
-* Feature: comment moderation from your AI assistant: `comment create` (replies via `--comment_parent`), `comment approve`, `unapprove`, `spam`, `unspam`, `trash`, `untrash`, and `comment delete`. Deleting without `--force` moves comments to the trash; `--force` permanently deletes and pauses for approval. `comment list` gains `--format=ids|count`, `--orderby`, `--order`, `--offset`, and `--comment__in`.
-* Feature: approved long-running commands (a live `search-replace`, mutating `db query`) can run in the background: the request answers immediately, a one-shot WP-Cron job (or a token-authenticated loopback when cron is disabled) runs the command as the approving user, and the outcome is recorded in the operation receipt your AI polls. No more connection timeouts on big search-replace runs.
-* Feature: `post list` and `user list` accept `--paged=<n>` / `--offset=<n>` so large sites can be enumerated page by page; the truncation notice names the next page.
-* Security: the approval-only routes (`cli/run-approved`, `code-snippet`) now verify a per-operation proof signed by WPVibe with a key provisioned per site, so an approved operation can only be executed by the approval flow that showed it to you, never by a request that merely holds the application password. Sites without a key keep working as before until WPVibe provisions one.
-* Fix: operation receipts now accept the fleet runner's operation ids, so background jobs can recover the outcome of a call that timed out mid-flight instead of re-probing.
-* Feature: `core update` and `core update-db`. Updating WordPress core pauses for browser approval and shows the exact version change; the approval is re-verified against the site at execution, and a leftover .maintenance file is cleaned up so a failed update cannot strand the site.
-* Fix: when a security plugin filters WordPress core update data, `core check-update` and `core update` now say so instead of reporting "no update available" as a certainty.
-* Fix: Elementor pages saved through WPVibe are verified after the save. If Elementor stored the layout empty, WPVibe writes the requested structure directly, removes the empty autosave the editor would otherwise open, and never reports success on a page that is still empty.
-* Fix: a content edit whose old text differs from the stored value only by whitespace now applies when it is the one unambiguous match, and a miss says what was tried instead of a bare "not found".
-* Hardening: PHP file writes are refused when they would redeclare a function or class the running site already has, and publishing a draft theme renders the front page afterwards and rolls back to the backup on a fatal, keeping the draft for editing.
-* Fix: the Approve click on the connection screen now creates the application password through WPVibe's own route with your logged-in session, so hosts that block the core users endpoint as "user enumeration" no longer stop the one-click connect.
-* Fix: when the connection check fails, the connected page now says what actually came back (a firewall page, a redirect, a server error) and what to do about it, instead of one generic message.
+= 1.21.3 =
+* Feature: WPVibe now finds and runs abilities that a plugin offers to AI agents only (marked for MCP but hidden from the REST API), such as those in Fluent Forms, Meta Box, Premium Addons for Elementor and PixelYourSite. Each ability's own permission check still decides who can run it.
+* Fix: Publishing a draft theme no longer rolls back when a maintenance or coming-soon page is on (SeedProd, LightStart, CMP or Maintenance). The publish is kept, and WPVibe tells you to view the site logged in before you turn maintenance off. A real error page still rolls back as before.
+* Security: The SeedProd builder sign-in now also limits Super Admins on multisite, accepts only the exact fields the builder sends on each call, refuses file uploads, and views the front end signed out.
 
-= 1.15.5 =
-* Fix: when WordPress rejects the application password it created seconds earlier, the plugin now reports whether that user has any application passwords stored at all, plus the install facts that explain a lost one (persistent object cache, shared user tables, wp-content drop-ins). WPVibe uses this to say "your site did not keep the password" instead of blaming the host for stripping the Authorization header.
-* Fix: the Approve page no longer leaves an empty red bar when the site's REST API answers with a firewall page or nothing at all. It now says what came back (status, page vs JSON, the security vendor if recognisable), the two fixes, and where to get help, and warns before you click when the same request is already blocked. Advisory only; the Approve form is never changed. Disable with the WPVIBE_DISABLE_AUTHORIZE_NOTICE constant or the wpvibe_authorize_notice filter.
+= 1.21.2 =
+* Security: The one-time sign-in WPVibe uses to save a SeedProd page in the builder now only reaches that page's builder. It can no longer open other admin screens, upload plugins or themes, add users or change settings, it ends after 10 minutes instead of 2 days, and any request outside the builder signs it out.
+* Security: On multisite, a site administrator who is not a Super Admin now only reads their own site: database reads, user lookups and network transients stay on that site, and search and replace skips network and other sites' tables.
+* Security: Search and replace now escapes table and column names when it writes, and skips any table whose name is not a plain identifier.
+* Hardening: Reading wp-config constants now uses an allowlist of diagnostic settings (paths, debug, cache, memory, multisite), so a credential stored under an unusual name is never returned.
+* Hardening: WPVibe only takes back a draft theme folder it created itself. A folder that merely ends in -wpvibe-draft is left alone, including on uninstall.
 
-= 1.15.4 =
-* Fix: sites running WPCode with Error Logging turned on no longer hit a "Class WPCode_File_Cache not found" fatal on WPVibe requests when a snippet emits a warning. WPCode only loads that class inside wp-admin, so WPVibe now loads it for its own requests. This restores code snippet creation and WP-CLI reads on affected sites.
-
-= 1.15.3 =
-* Fix: services that authenticate with WooCommerce REST API keys (TrackShip, Metorik, and similar) no longer receive a 401 Unknown username error on sites where another plugin resolves the user early in the request.
-
-= 1.15.2 =
-* Security: hardened the protections on WPVibe's raw database access so a disguised query cannot slip past them. WPVibe already refuses to change your site's core web addresses, touch the users table, read your site's secret keys, or read and write files on the server, even on a command you approve. This release closes several ways a specially crafted query could hide those actions from the safety checks, such as using SQL comments or unusual spellings of a protected setting's name.
-* Fix: read-only database queries that use REPLACE() to count or inspect content (a common reporting pattern) are no longer refused by mistake.
-
-= 1.15.1 =
-* Hardening: your page builder's site-wide settings and global presets (such as Divi's design presets) now require your approval before any write, on every path including option writes and raw SQL, and the approval screen shows exactly which settings change. This closes a route where a bulk edit could overwrite a builder's global styling and break its editor across the whole site.
-* Hardening: a content edit that would corrupt a page's block markup (leaving a block's settings unreadable, so the block vanishes from the editor) is now refused before it saves.
-* Hardening: WPVibe no longer creates a draft copy of a page builder parent theme (such as Divi or Avada), which would leave the builder unable to load. It points you to the correct path instead.
-* Fix: when a builder value cannot be edited directly, the guidance now names a command that actually works instead of one that dead-ends.
-
-= 1.15.0 =
-* Feature: your AI assistant can now manage navigation menus with WP-CLI style commands (menu create; menu item add-custom, add-post, add-term, update, and delete; menu location assign), no raw database access needed.
-* Feature: category and tag management commands (term create, term update, term delete). Deleting a term asks for your approval first and shows how many posts and child terms are affected.
-* Feature: theme mod set for changing theme customizer values, and rewrite structure for permalink settings.
-* Feature: user account commands (user create, user update, user set-role, user add-role, user remove-role) plus a full user meta family (get, list, add, update, delete).
-* Security: user changes that grant or remove administrator level access, or change a password or email address, always require your approval first. WPVibe also refuses to demote your connected account or the last user holding the administrator role.
-* Security: capability and session storage keys can never be written through user meta commands, closing off role changes that would bypass the permission system. Session hashes, application passwords, and plugin stored secrets (such as two factor seeds and API keys) are withheld from user command output.
-* Hardening: passwords set through user commands are hidden from approval screens, logs, and analytics.
-
-= 1.14.3 =
-* Fix: page builder compatibility. The live-refresh script no longer loads inside Divi, Elementor, Beaver Builder, Bricks, or Breakdance editing sessions, where it could interrupt the builder while your AI assistant was making changes (fixes the "Edit with Divi" endless spinner).
-* Hardening: approved plugin replacements re-verify the installed version and active state at execution, and refuse to run if the site changed after the approval was granted (for example an auto-update during the approval window).
-* Fix: clearer guidance when eval and eval-file commands are blocked. The denial now points to the code snippet workflow instead of a dead-end help lookup.
-* Hardening: the approval gate and the install handler now derive "is this replacing an existing plugin" from one shared check, so they can never disagree.
+= 1.21.1 =
+* Security: The approval log on your site no longer keeps passwords and other secret values from the commands you approved, such as post passwords and the values in a database query. Before, only user passwords were hidden. Approved commands are now logged by their shape.
+* Feature: Your AI can read large plugin and theme files a section at a time, up to 1 MB. Before, any source file in wp-content over 64 KB was refused, even for a few lines. The whole file is still checked for secrets, and they are masked before any lines are returned.
+* Feature: Beaver Builder pages can be edited one part at a time. Your AI sends only the rows and modules it changed, so it no longer has to pass your whole layout, including form keys such as reCAPTCHA secrets, back through the chat.
+* Feature: Your AI can list a post's categories and tags (wp post term list), look up a single category or tag (wp term get), and read and change term meta (wp term meta).
+* Fix: Reading a page's HTML works on WordPress sites installed in a subfolder (for example example.com/blog). It used to fetch a "page not found" page instead and report success.
+* Fix: Beaver Builder saves refuse a module whose internal id does not match its key, which Beaver would otherwise drop or rename while reporting success.
 
 = Older versions =
 WP.org caps the changelog at 5,000 words. For the full release history back to 1.0.0, see https://wpvibe.ai/changelog/

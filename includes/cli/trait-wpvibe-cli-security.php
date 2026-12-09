@@ -31,7 +31,7 @@ trait WPVibe_CLI_Security {
 
 		// Gate on irreversibility, not count. Reversible ops run freely at any
 		// scale — a trash (post delete) is restorable, and post update keeps a
-		// WordPress revision. Only irreversible ops confirm: user delete and
+		// revision of the prior state (WPVibe_Revision_Guard). Only irreversible ops confirm: user delete and
 		// plugin uninstall (no trash analog), and post delete --force (bypasses
 		// trash, permanent). When an irreversible op names several targets,
 		// enumerate them so one approval shows the full list. Three explicit IDs
@@ -115,10 +115,63 @@ trait WPVibe_CLI_Security {
 				if ( ! $state['file'] ) {
 					$dry_run['note'] = __( 'The existing directory is not a readable plugin (possibly a broken or partial install); its files will still be deleted and replaced.', 'vibe-ai' );
 				}
+				$reason = __( 'plugin install --force replaces the installed plugin files in place. Downgrading past a version that migrated its data can break the plugin, and any manual edits to its files are lost. Review the version change before approving.', 'vibe-ai' );
+				// --activate on a plugin that isn't active also turns it on: its own
+				// operation, so a remembered reinstall approval never covers it.
+				if ( ! empty( $flags['activate'] ) && ! $state['active'] ) {
+					$dry_run['activates'] = true;
+					return array(
+						'operation' => 'plugin_install_force_activate:' . $state['slug'],
+						'reason'    => $reason . ' ' . __( 'With --activate, the plugin is also turned on, so its code runs on every page of the site.', 'vibe-ai' ),
+						'dry_run'   => $dry_run,
+					);
+				}
 				return array(
 					'operation' => 'plugin_install_force:' . $state['slug'],
-					'reason'    => __( 'plugin install --force replaces the installed plugin files in place. Downgrading past a version that migrated its data can break the plugin, and any manual edits to its files are lost. Review the version change before approving.', 'vibe-ai' ),
+					'reason'    => $reason,
 					'dry_run'   => $dry_run,
+				);
+			}
+		}
+
+		// plugin install --activate puts a plugin from WordPress.org on the site
+		// and runs its code on every request in one call (7ASecurity AWE-01-003).
+		// Only when the handler will install: it refuses an existing install
+		// without --force, core refuses an existing folder without --force, and
+		// a --force replace asks above.
+		if ( 'plugin install' === $command_key && ! empty( $flags['activate'] ) && ! empty( $positional[0] ) ) {
+			$state = $this->plugin_install_replace_state( $positional[0], $flags );
+			if ( '' !== $state['slug'] && ! $state['file'] && ! $state['dir_exists'] ) {
+				return array(
+					'operation' => 'plugin_install_activate:' . $state['slug'],
+					'reason'    => __( 'plugin install --activate installs a plugin from WordPress.org and turns it on, so its code runs on every page of the site straight away. Check the plugin name before approving.', 'vibe-ai' ),
+					'dry_run'   => array(
+						'command'           => 'wp plugin install ' . $state['slug'] . ( ! empty( $flags['version'] ) ? ' --version=' . $flags['version'] : '' ) . ' --activate',
+						'target'            => $state['slug'],
+						'requested_version' => ! empty( $flags['version'] ) ? (string) $flags['version'] : 'latest',
+					),
+				);
+			}
+		}
+
+		// plugin activate turns an installed plugin on, so its code runs on every
+		// request, as REST activation does; without it, plugin install then
+		// plugin activate does what --activate asks for above (#2021). Only when
+		// the handler will activate: a plugin it finds that isn't already on.
+		if ( 'plugin activate' === $command_key && ! empty( $positional[0] ) ) {
+			$file = $this->resolve_plugin_file( $positional[0] );
+			if ( $file && ! is_plugin_active( $file ) ) {
+				$plugins = get_plugins();
+				$data    = isset( $plugins[ $file ] ) ? $plugins[ $file ] : array();
+				return array(
+					'operation' => 'plugin_activate:' . $positional[0],
+					'reason'    => __( 'plugin activate turns the plugin on, so its code runs on every page of the site straight away. Check the plugin name before approving.', 'vibe-ai' ),
+					'dry_run'   => array(
+						'command' => 'wp plugin activate ' . $positional[0],
+						'target'  => $positional[0],
+						'name'    => isset( $data['Name'] ) ? $data['Name'] : $positional[0],
+						'version' => isset( $data['Version'] ) ? $data['Version'] : '?',
+					),
 				);
 			}
 		}
@@ -252,18 +305,32 @@ trait WPVibe_CLI_Security {
 		}
 
 		// db query: one rule, shared with handle_db_query (sql_verdict). A
-		// SELECT/SHOW/DESCRIBE/EXPLAIN-led statement is a read and runs; a read
-		// that calls SLEEP/BENCHMARK/GET_LOCK is held; anything else is a write
-		// and is held. The statement is the raw text, never the quote-stripped
-		// token join (#385, #397).
+		// statement that starts like a read runs in the handler inside a
+		// read-only transaction, and one the server refuses as a write comes
+		// back for approval from there; a read that calls SLEEP/BENCHMARK/
+		// GET_LOCK is held; anything else is a write and is held. On the
+		// approved path a read-like statement is classified as the write it
+		// turned out to be. The statement is the raw text, never the
+		// quote-stripped token join (#385, #397).
 		if ( 'db query' === $command_key ) {
 			$sql = $this->db_query_statement( $positional );
 			if ( '' === $sql ) {
 				return null; // Handler will return a usage error.
 			}
 			list( $kind, $keyword ) = $this->sql_verdict( $sql );
-			if ( 'read' === $kind ) {
+			if ( 'read' === $kind && ! $this->skip_destructive ) {
 				return null;
+			}
+			// Refused before any preview SQL runs: the preview's row count is itself a read of that table.
+			$foreign = $this->sql_foreign_site_table( $sql );
+			if ( null !== $foreign ) {
+				$refusal = $this->foreign_site_table_refusal( $foreign );
+				return array(
+					'operation' => 'db_query_' . strtolower( $keyword ),
+					'reason'    => (string) $refusal['stderr'],
+					'dry_run'   => null,
+					'refuse'    => $refusal,
+				);
 			}
 			if ( 'slow' === $kind ) {
 				return array(
@@ -276,28 +343,7 @@ trait WPVibe_CLI_Security {
 					'dry_run'   => array( 'sql' => $sql ),
 				);
 			}
-			// An identity/privilege target is unapprovable: refuse at
-			// classification so no human is handed an approve button the
-			// executor would refuse anyway (and the preview never runs).
-			$normalized = $this->normalize_sql_for_gate( $sql );
-			$privileged = $this->privileged_sql_target_error( $normalized );
-			if ( $privileged ) {
-				return array(
-					'operation' => 'db_query_' . strtolower( $keyword ),
-					'reason'    => (string) $privileged['stderr'],
-					'dry_run'   => null,
-					'refuse'    => $privileged,
-				);
-			}
-			return array(
-				'operation' => 'db_query_' . strtolower( $keyword ),
-				'reason'    => sprintf(
-					/* translators: %s: SQL keyword */
-					__( 'Mutating SQL (%s) bypasses all plugin safety. Direct DB writes need explicit approval.', 'vibe-ai' ),
-					$keyword
-				),
-				'dry_run'   => $this->build_db_query_dry_run( $keyword, $sql, $normalized ),
-			);
+			return $this->classify_db_query_write( $sql, $keyword );
 		}
 
 		// Enabling white label hides every WPVibe surface in wp-admin, including
@@ -316,6 +362,30 @@ trait WPVibe_CLI_Security {
 					'note'    => __( 'To undo later: set the option to 0 (no approval needed) or delete it via WP-CLI.', 'vibe-ai' ),
 				),
 			);
+		}
+
+		// Angie's Super Admin mode opens angie/read-file to every file under ABSPATH, wp-config.php included, so turning it
+		// on needs a human (#1595, John's yes 11-17), as the Worker asks for its REST opt-in. Angie reads the option as
+		// (bool) get_option(), so every stored value but '' and '0' turns it on. Turning it off stays free.
+		$angie_name = 'option patch' === $command_key ? ( $positional[1] ?? '' ) : ( $positional[0] ?? '' );
+		if ( null !== self::match_option_name( $angie_name, array( 'angie_super_admin_enabled' ) ) ) {
+			$angie_on = false;
+			if ( in_array( $command_key, array( 'option update', 'option add' ), true ) ) {
+				$angie_on = self::angie_value_on( (string) ( $positional[1] ?? '' ), 'json' === strtolower( (string) ( $flags['format'] ?? '' ) ) );
+			} elseif ( 'option patch' === $command_key ) {
+				// insert or update leaves an array with an entry, which reads as on (an empty array set first passes as off).
+				$angie_on = in_array( $positional[0] ?? '', array( 'insert', 'update' ), true );
+			}
+			if ( $angie_on ) {
+				return array(
+					'operation' => 'angie_super_admin_enable',
+					'reason'    => __( 'Turns on Angie\'s Super Admin mode, so Angie\'s abilities can read any file under the WordPress root, wp-config.php included (database password and keys), and run PHP.', 'vibe-ai' ),
+					'dry_run'   => array(
+						'command' => 'wp ' . $command_key . ' ' . implode( ' ', array_map( 'strval', (array) $positional ) ),
+						'note'    => __( 'To turn it off later: set the option to 0 (no approval needed).', 'vibe-ai' ),
+					),
+				);
+			}
 		}
 
 		// Builder-critical options (GATED_OPTIONS): update, add, and patch
@@ -402,22 +472,16 @@ trait WPVibe_CLI_Security {
 			);
 		}
 
-		// Bulk transient wipes — `wp transient delete --all` clears every
-		// transient including licensing tokens, refresh tokens, cached API
-		// responses, etc. Recovery is impossible. Same threat profile as a
-		// destructive option op even though the cap is just manage_options.
-		if ( 'transient delete' === $command_key && ( ! empty( $flags['all'] ) || ! empty( $flags['expired'] ) ) ) {
-			$scope = ! empty( $flags['all'] ) ? 'all' : 'expired';
+		// `--all` clears every transient including licensing tokens, refresh tokens and
+		// cached API responses, so it gates. `--expired` alone is the cleanup WordPress's own
+		// cron runs and our server instructions tell every AI to run, so it does not.
+		if ( 'transient delete' === $command_key && ! empty( $flags['all'] ) ) {
 			return array(
-				'operation' => 'transient_delete_' . $scope,
-				'reason'    => 'all' === $scope
-					? __( '--all wipes every transient on the site, including license tokens, refresh tokens, cached API responses, and any per-plugin state stored as a transient. Cannot be undone.', 'vibe-ai' )
-					: __( '--expired removes every transient WP considers expired. Usually safe (these are caches) but the operation is unbounded — call it out so the user sees what is going.', 'vibe-ai' ),
+				'operation' => 'transient_delete_all',
+				'reason'    => __( '--all wipes every transient on the site, including license tokens, refresh tokens, cached API responses, and any per-plugin state stored as a transient. Cannot be undone.', 'vibe-ai' ),
 				'dry_run'   => array(
-					'command' => 'wp transient delete --' . $scope,
-					'note'    => 'all' === $scope
-						? __( 'Every wp_options row whose name starts with _transient_ is deleted. Site transients (_site_transient_ rows) are left untouched.', 'vibe-ai' )
-						: __( 'Every transient whose expiration timestamp is in the past is deleted.', 'vibe-ai' ),
+					'command' => 'wp transient delete --all',
+					'note'    => __( 'Every wp_options row whose name starts with _transient_ is deleted. Site transients (_site_transient_ rows) are left untouched.', 'vibe-ai' ),
 				),
 			);
 		}
@@ -432,14 +496,21 @@ trait WPVibe_CLI_Security {
 		// overwrites a value just as unrecoverably with no gate at all — prompting on the
 		// narrow form mostly teaches people to approve routine work, which is how a gate
 		// stops carrying signal. The handler's own is_protected_meta() rail is unchanged.
-		if ( ! empty( $flags['force'] ) && 'post meta delete' === $command_key && ! isset( $positional[2] ) ) {
+		// An empty value is the all-rows wipe too (#1692): delete_metadata() unslashes the value and reads '' as "every row for
+		// the key", so a value that unslashes to '' (a lone backslash, as the handler passes it unslashed) counts as none.
+		$empty_value = isset( $positional[2] ) && '' === wp_unslash( (string) $positional[2] );
+		if ( ! empty( $flags['force'] ) && 'post meta delete' === $command_key && ( ! isset( $positional[2] ) || $empty_value ) ) {
 			$post_id = $positional[0] ?? '?';
 			$meta_key = $positional[1] ?? '?';
+			$dry_run  = $this->build_post_meta_delete_dry_run( $post_id, $meta_key, null );
+			if ( $empty_value ) {
+				$dry_run['note'] = __( 'The value argument is empty, which WordPress reads as no value: every row stored under this meta key is deleted.', 'vibe-ai' );
+			}
 			return array(
 				'operation' => 'post_meta_delete_force:' . $post_id . ':' . $meta_key,
 				/* translators: 1: meta key, 2: post ID */
 				'reason'    => sprintf( __( '--force overrides the protected-meta guard and deletes every \'%1$s\' row on post %2$s. Post meta is not stored in revisions, so page-builder layouts and template settings cannot be restored afterwards.', 'vibe-ai' ), $meta_key, $post_id ),
-				'dry_run'   => $this->build_post_meta_delete_dry_run( $post_id, $meta_key, null ),
+				'dry_run'   => $dry_run,
 			);
 		}
 
@@ -473,10 +544,13 @@ trait WPVibe_CLI_Security {
 	 */
 	private function drift_sensitive_fields( $operation ) {
 		$map    = array(
-			'plugin_install_force' => array( 'installed_version', 'active' ),
+			'plugin_install_force'          => array( 'installed_version', 'active' ),
+			'plugin_install_force_activate' => array( 'installed_version', 'active' ),
+			// The approval showed the version; an update in between would turn on other code (#2021).
+			'plugin_activate'               => array( 'version' ),
 			// The approve-6.7.1-get-6.7.2 race --expect-version closes for
 			// plugins is closed here by the drift check instead.
-			'core_update'          => array( 'current_version', 'new_version' ),
+			'core_update'                   => array( 'current_version', 'new_version' ),
 		);
 		$prefix = $this->operation_prefix( $operation );
 		return isset( $map[ $prefix ] ) ? $map[ $prefix ] : null;
@@ -945,9 +1019,7 @@ trait WPVibe_CLI_Security {
 					'post_id' => (int) $comment->comment_post_ID,
 				);
 			case 'user':
-				$user = is_numeric( $t )
-					? get_user_by( 'id', (int) $t )
-					: ( is_email( $t ) ? get_user_by( 'email', $t ) : get_user_by( 'login', $t ) );
+				$user = $this->resolve_user( $t );
 				return $user
 					? array( 'target' => $user->user_login, 'id' => (int) $user->ID, 'email' => $user->user_email, 'roles' => $user->roles, 'authored_posts' => (int) count_user_posts( $user->ID ) )
 					: array( 'target' => $t, 'note' => __( 'not found', 'vibe-ai' ) );
@@ -976,12 +1048,20 @@ trait WPVibe_CLI_Security {
 					? array( 'target' => $t, 'scheduled_instances' => $instances, 'next_run' => $next )
 					: array( 'target' => $t, 'note' => __( 'no scheduled events for this hook', 'vibe-ai' ) );
 			case 'theme':
+				$slug_refusal = $this->theme_slug_refusal( $t );
+				if ( null !== $slug_refusal ) {
+					return array( 'target' => $t, 'note' => $slug_refusal );
+				}
 				$theme = wp_get_theme( $t );
 				if ( ! $theme->exists() ) {
 					return array( 'target' => $t, 'note' => __( 'not found', 'vibe-ai' ) );
 				}
-				$desc = array( 'target' => $t, 'name' => $theme->get( 'Name' ), 'version' => $theme->get( 'Version' ), 'active' => ( get_stylesheet() === $t ) );
-				if ( ! $desc['active'] && get_template() === $t ) {
+				$folder_refusal = $this->theme_folder_refusal( $t );
+				if ( null !== $folder_refusal ) {
+					return array( 'target' => $t, 'note' => $folder_refusal );
+				}
+				$desc = array( 'target' => $t, 'name' => $theme->get( 'Name' ), 'version' => $theme->get( 'Version' ), 'active' => $this->theme_folder_is( $t, get_stylesheet() ) );
+				if ( ! $desc['active'] && $this->theme_folder_is( $t, get_template() ) ) {
 					$desc['note'] = __( 'PARENT of the active child theme — deleting it breaks the site. Execution will refuse.', 'vibe-ai' );
 				}
 				return $desc;
@@ -1346,6 +1426,76 @@ trait WPVibe_CLI_Security {
 	}
 
 
+	/**
+	 * Approval (or refusal) for a db query write. An identity/privilege target
+	 * is unapprovable: refused here so no human is handed an approve button the
+	 * executor would refuse anyway (and the preview never runs).
+	 */
+	private function classify_db_query_write( $sql, $keyword ) {
+		$operation  = 'db_query_' . strtolower( $keyword );
+		$privileged = $this->privileged_sql_target_error( $sql );
+		if ( $privileged ) {
+			return array(
+				'operation' => $operation,
+				'reason'    => (string) $privileged['stderr'],
+				'dry_run'   => null,
+				'refuse'    => $privileged,
+			);
+		}
+		// The `:sql` key is the only form the Worker lets a session approval cover.
+		if ( $this->sql_session_rememberable( $sql, $keyword ) ) {
+			$operation .= ':sql';
+		}
+		return array(
+			'operation' => $operation,
+			'reason'    => sprintf(
+				/* translators: %s: SQL keyword */
+				__( 'Mutating SQL (%s) bypasses all plugin safety. Direct DB writes need explicit approval.', 'vibe-ai' ),
+				$keyword
+			),
+			'dry_run'   => $this->build_db_query_dry_run( $keyword, $sql, $this->normalize_sql_for_gate( $sql ) ),
+		);
+	}
+
+	/** The preview runs this exact SQL before approval: never one that names a protected table or a file, sleep or lock function. */
+	private function preview_sql_safe( $sql ) {
+		return ! $this->sql_any_protected_table_named( $sql )
+			&& ! preg_match( '/\bINTO\s+(?:OUTFILE|DUMPFILE)\b|\bLOAD_FILE\s*\(|\b(?:SLEEP|BENCHMARK|GET_LOCK|RELEASE_LOCK)\s*\(/', $this->sql_scan_text( $sql ) )
+			&& ! preg_match( '#/\*[Mm]?!#', $sql );
+	}
+
+	/** $sql with the inside of every quoted string or identifier replaced by x, same length, so offsets still line up. */
+	private function sql_mask_literals( $sql ) {
+		$out = $sql;
+		$len = strlen( $sql );
+		for ( $i = 0; $i < $len; $i++ ) {
+			$q = $sql[ $i ];
+			if ( "'" !== $q && '"' !== $q && '`' !== $q ) {
+				continue;
+			}
+			for ( $j = $i + 1; $j < $len; $j++ ) {
+				if ( '\\' === $sql[ $j ] && '`' !== $q ) {
+					$out[ $j ] = 'x';
+					if ( $j + 1 < $len ) {
+						$out[ ++$j ] = 'x';
+					}
+					continue;
+				}
+				if ( $sql[ $j ] === $q ) {
+					if ( $j + 1 < $len && $sql[ $j + 1 ] === $q ) {
+						$out[ $j ] = 'x';
+						$out[ ++$j ] = 'x';
+						continue;
+					}
+					break;
+				}
+				$out[ $j ] = 'x';
+			}
+			$i = $j;
+		}
+		return $out;
+	}
+
 	private function build_db_query_dry_run( $keyword, $sql, $normalized ) {
 		global $wpdb;
 		// Resolve {prefix} placeholder so the regex parsers below can find the
@@ -1369,6 +1519,22 @@ trait WPVibe_CLI_Security {
 			$preview['note'] = __( 'Affected-row preview skipped: the statement could not be safely parsed for preview.', 'vibe-ai' );
 			return $preview;
 		}
+		// The preview runs before approval and before handle_db_query()'s guards, so it
+		// must refuse what they refuse, and never read a protected table (users,
+		// options, ...) from inside a WHERE: the row count would leak it one bit at a
+		// time (security audit 10-20, #2.2). Execution still applies its own guards.
+		$scan = $this->sql_scan_text( $sql );
+		if ( preg_match( '#/\*[Mm]?!#', $sql )
+			|| preg_match( '/\bINTO\s+(?:OUTFILE|DUMPFILE)\b|\bLOAD_FILE\s*\(|\b(?:SLEEP|BENCHMARK|GET_LOCK|RELEASE_LOCK)\s*\(/', $scan )
+			|| $this->sql_any_protected_table_named( $sql ) ) {
+			$preview['note'] = __( 'Affected-row preview skipped: the statement reads a protected table or uses SQL the preview does not run.', 'vibe-ai' );
+			return $preview;
+		}
+		// A comment outside a string can hide or re-join SQL around the splice below.
+		if ( preg_match( '/--|#|\/\*/', $this->sql_mask_literals( trim( $sql ) ) ) ) {
+			$preview['note'] = __( 'Affected-row preview skipped: the statement contains SQL comments.', 'vibe-ai' );
+			return $preview;
+		}
 
 		// Cap counting at this many rows so we don't lock up sites with millions
 		// of rows. The subquery LIMIT bounds the scan; outer COUNT(*) returns
@@ -1376,12 +1542,12 @@ trait WPVibe_CLI_Security {
 		$cap = 1000;
 
 		// For DELETE/UPDATE we can count affected rows by translating the WHERE.
-		if ( 'DELETE' === $keyword && preg_match( '/^DELETE\s+FROM\s+([`\w]+)(.*)$/i', trim( $sql ), $m ) ) {
+		if ( 'DELETE' === $keyword && preg_match( '/^DELETE\s+FROM\s+(`\w+`|\w+)(\s.*)?$/is', trim( $sql ), $m ) ) {
 			$table = trim( $m[1], '`' );
-			$rest  = trim( rtrim( $m[2], '; ' ) );
+			$rest  = isset( $m[2] ) ? trim( rtrim( $m[2], '; ' ) ) : '';
 			$count_sql = "SELECT COUNT(*) FROM (SELECT 1 FROM `{$table}` {$rest} LIMIT " . ( $cap + 1 ) . ") AS subq";
 			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-			$count = $wpdb->get_var( $count_sql ); // nosemgrep: direct-db-query
+			$count = $this->preview_sql_safe( $count_sql ) ? $this->db_query_call( 'get_var', $count_sql ) : null; // nosemgrep: direct-db-query
 			if ( null !== $count && empty( $wpdb->last_error ) ) {
 				$n = (int) $count;
 				$preview['affected_count'] = min( $n, $cap );
@@ -1392,7 +1558,7 @@ trait WPVibe_CLI_Security {
 				}
 				$sample_sql = "SELECT * FROM `{$table}` {$rest} LIMIT 5";
 				// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$sample = $wpdb->get_results( $sample_sql, ARRAY_A ); // nosemgrep: direct-db-query
+				$sample = $this->preview_sql_safe( $sample_sql ) ? $this->db_query_call( 'get_results', $sample_sql, ARRAY_A ) : null; // nosemgrep: direct-db-query
 				if ( $sample && empty( $wpdb->last_error ) ) {
 					$preview['sample_rows'] = $this->trim_sample_rows( $sample );
 				}
@@ -1401,12 +1567,15 @@ trait WPVibe_CLI_Security {
 			}
 		}
 
-		if ( 'UPDATE' === $keyword && preg_match( '/^UPDATE\s+([`\w]+)\s+SET\s+.+?(\s+WHERE\s+.*)?$/is', trim( $sql ), $m ) ) {
-			$table = trim( $m[1], '`' );
-			$where = isset( $m[2] ) ? trim( rtrim( $m[2], '; ' ) ) : '';
+		// The WHERE is found on a copy with string contents blanked, so a ' WHERE ' typed inside
+		// a SET value is never spliced into preview SQL (security audit 10-20, #2.2 review).
+		$trimmed = trim( $sql );
+		if ( 'UPDATE' === $keyword && preg_match( '/^UPDATE\s+(`\w+`|\w+)\s+SET\s+.+?(\s+WHERE\s+.*)?$/is', $this->sql_mask_literals( $trimmed ), $m, PREG_OFFSET_CAPTURE ) ) {
+			$table = trim( substr( $trimmed, $m[1][1], strlen( $m[1][0] ) ), '`' );
+			$where = isset( $m[2] ) && -1 !== $m[2][1] ? trim( rtrim( substr( $trimmed, $m[2][1] ), '; ' ) ) : '';
 			$count_sql = "SELECT COUNT(*) FROM (SELECT 1 FROM `{$table}` {$where} LIMIT " . ( $cap + 1 ) . ") AS subq";
 			// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-			$count = $wpdb->get_var( $count_sql ); // nosemgrep: direct-db-query
+			$count = $this->preview_sql_safe( $count_sql ) ? $this->db_query_call( 'get_var', $count_sql ) : null; // nosemgrep: direct-db-query
 			if ( null !== $count && empty( $wpdb->last_error ) ) {
 				$n = (int) $count;
 				$preview['affected_count'] = min( $n, $cap );
@@ -1419,7 +1588,7 @@ trait WPVibe_CLI_Security {
 				// reviewable by content, not just by count — same as the DELETE branch.
 				$sample_sql = "SELECT * FROM `{$table}` {$where} LIMIT 5";
 				// phpcs:ignore WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-				$sample = $wpdb->get_results( $sample_sql, ARRAY_A ); // nosemgrep: direct-db-query
+				$sample = $this->preview_sql_safe( $sample_sql ) ? $this->db_query_call( 'get_results', $sample_sql, ARRAY_A ) : null; // nosemgrep: direct-db-query
 				if ( $sample && empty( $wpdb->last_error ) ) {
 					$preview['sample_rows'] = $this->trim_sample_rows( $sample );
 				}
@@ -1461,4 +1630,20 @@ trait WPVibe_CLI_Security {
 		return $rows;
 	}
 
+
+	/**
+	 * Whether a value written to angie_super_admin_enabled turns Super Admin on, judged as Angie reads it back:
+	 * (bool) of the stored string. A JSON scalar is stored as its string form (-0.0 as "-0", which is on); an array
+	 * is on when it has an entry. JSON that doesn't decode writes nothing (the handler refuses it), so it's not on.
+	 */
+	private static function angie_value_on( $value, $json ) {
+		if ( ! $json ) {
+			return ! in_array( $value, array( '', '0' ), true );
+		}
+		$decoded = json_decode( $value, true );
+		if ( null === $decoded ) {
+			return false;
+		}
+		return is_array( $decoded ) ? (bool) $decoded : (bool) (string) $decoded;
+	}
 }

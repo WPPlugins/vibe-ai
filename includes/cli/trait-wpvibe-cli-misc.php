@@ -70,7 +70,16 @@ trait WPVibe_CLI_Misc {
 	}
 
 
+	/** Plugins hooked on menu saves (Ocean Extra) call get_current_screen(), which only wp-admin loads; it returns null here. */
+	private function load_admin_screen_api() {
+		if ( ! function_exists( 'get_current_screen' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/screen.php';
+		}
+	}
+
+
 	private function handle_menu_create( $positional, $flags ) {
+		$this->load_admin_screen_api();
 		$reject = $this->reject_unknown_flags( 'menu create', $flags, array( 'porcelain' ) );
 		if ( $reject ) {
 			return $reject;
@@ -107,6 +116,7 @@ trait WPVibe_CLI_Misc {
 	 * path here must sanitize_text_field before it reaches core.
 	 */
 	private function handle_menu_item_add( $positional, $flags ) {
+		$this->load_admin_screen_api();
 		$sub    = $this->current_command;
 		$known  = array( 'description', 'target', 'classes', 'parent_id', 'position', 'porcelain' );
 		if ( 'menu item add-custom' === $sub ) {
@@ -257,6 +267,7 @@ trait WPVibe_CLI_Misc {
 
 
 	private function handle_menu_item_update( $positional, $flags ) {
+		$this->load_admin_screen_api();
 		$reject = $this->reject_unknown_flags( 'menu item update', $flags, array( 'title', 'link', 'description', 'target', 'classes', 'parent_id', 'position' ), array(
 			'attr_title' => __( 'The title attribute is outside the emulated subset; edit it in wp-admin (Appearance > Menus).', 'vibe-ai' ),
 			'xfn'        => __( 'XFN relationships are outside the emulated subset; edit them in wp-admin (Appearance > Menus).', 'vibe-ai' ),
@@ -347,6 +358,7 @@ trait WPVibe_CLI_Misc {
 
 
 	private function handle_menu_item_delete( $positional, $flags ) {
+		$this->load_admin_screen_api();
 		$reject = $this->reject_unknown_flags( 'menu item delete', $flags, array() );
 		if ( $reject ) {
 			return $reject;
@@ -481,9 +493,17 @@ trait WPVibe_CLI_Misc {
 
 	private function handle_widget_list( $positional, $flags ) {
 		global $wp_registered_sidebars;
-		// Not the raw option: core strips the legacy array_version key and
-		// applies the sidebars_widgets filter (what the theme actually renders).
-		$sidebars = wp_get_sidebars_widgets();
+		// Not the raw option: as core's wp_get_sidebars_widgets() does (a function marked private, so not
+		// called here), strip the legacy array_version key and apply the sidebars_widgets filter, which is
+		// what the theme actually renders.
+		// Outside wp-admin core reads its in-memory copy, which may hold old-format widgets it converted this request.
+		global $_wp_sidebars_widgets;
+		$sidebars = ! is_admin() && ! empty( $_wp_sidebars_widgets ) ? $_wp_sidebars_widgets : get_option( 'sidebars_widgets', array() );
+		if ( is_array( $sidebars ) ) {
+			unset( $sidebars['array_version'] );
+		}
+		$sidebars = apply_filters( 'sidebars_widgets', $sidebars ); // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- core's filter.
+		$sidebars = is_array( $sidebars ) ? $sidebars : array();
 		$results  = array();
 		foreach ( $sidebars as $sidebar_id => $widgets ) {
 			if ( 'wp_inactive_widgets' === $sidebar_id ) continue;
@@ -576,6 +596,12 @@ trait WPVibe_CLI_Misc {
 			$user = $this->resolve_user( $ident );
 			if ( ! $user ) {
 				$results[] = array( 'target' => $ident, 'status' => 'error', 'error' => 'not found' );
+				continue;
+			}
+			// The connection signs in as this user: deleting it deletes WPVibe's application
+			// password with it and every later call fails (#714). wp-admin refuses the same.
+			if ( (int) $user->ID === (int) get_current_user_id() ) {
+				$results[] = array( 'target' => $user->user_login, 'id' => $user->ID, 'status' => 'error', 'error' => __( 'refused: this is the account WPVibe is connected as; deleting it would disconnect WPVibe. Have another administrator delete it in wp-admin, after reconnecting WPVibe as a different user.', 'vibe-ai' ) );
 				continue;
 			}
 			if ( in_array( (int) $user->ID, $admin_ids, true ) ) {
@@ -718,9 +744,7 @@ trait WPVibe_CLI_Misc {
 			return $this->error_result( __( 'User identifier required. Usage: user get <id|login|email>', 'vibe-ai' ) );
 		}
 		$ident = $positional[0];
-		$user  = is_numeric( $ident )
-			? get_user_by( 'id', (int) $ident )
-			: ( is_email( $ident ) ? get_user_by( 'email', $ident ) : get_user_by( 'login', $ident ) );
+		$user  = $this->resolve_user( $ident );
 		if ( ! $user ) {
 			/* translators: %s: user identifier */
 			return $this->error_result( sprintf( __( 'User \'%s\' not found.', 'vibe-ai' ), $ident ) );
@@ -775,13 +799,13 @@ trait WPVibe_CLI_Misc {
 		// Real `wp maintenance-mode status` only checks the core .maintenance
 		// file. Plugin-based maintenance is the kind users actually have, and
 		// the drop-in decides what visitors see — so this reports all three.
-		$core    = $this->core_maintenance_state( ABSPATH . '.maintenance' );
+		$core    = self::core_maintenance_state( ABSPATH . '.maintenance' );
 		$drop_in = array(
 			'present' => file_exists( WP_CONTENT_DIR . '/maintenance.php' ),
 			'path'    => 'wp-content/maintenance.php',
 			'note'    => __( 'Custom maintenance page, served whenever core maintenance mode is active.', 'vibe-ai' ),
 		);
-		$plugins = $this->detect_maintenance_plugins();
+		$plugins = self::detect_maintenance_plugins();
 
 		$plugin_enabled = array();
 		foreach ( $plugins as $p ) {
@@ -814,7 +838,7 @@ trait WPVibe_CLI_Misc {
 	 * Effective state of the core .maintenance file. Core ignores the file once
 	 * $upgrading is more than 10 minutes old, so presence alone is not "active".
 	 */
-	private function core_maintenance_state( $path ) {
+	public static function core_maintenance_state( $path ) {
 		$state = array( 'present' => file_exists( $path ), 'active' => false );
 		if ( ! $state['present'] ) {
 			return $state;
@@ -838,7 +862,7 @@ trait WPVibe_CLI_Misc {
 	 * Known maintenance/coming-soon plugins with their enable state where the
 	 * option schema is known; enabled=null means "active but state unreadable".
 	 */
-	private function detect_maintenance_plugins() {
+	public static function detect_maintenance_plugins() {
 		if ( ! function_exists( 'is_plugin_active' ) ) {
 			require_once ABSPATH . 'wp-admin/includes/plugin.php';
 		}
@@ -885,12 +909,18 @@ trait WPVibe_CLI_Misc {
 		}
 
 		if ( is_plugin_active( 'maintenance/maintenance.php' ) ) {
-			$found[] = array(
+			// Maintenance 4.x keeps its switch in mtnc-options['options']['status'] ('1' = on).
+			$options = get_option( 'mtnc-options' );
+			$status  = is_array( $options ) && isset( $options['options'] ) && is_array( $options['options'] ) && isset( $options['options']['status'] ) ? (string) $options['options']['status'] : null;
+			$entry   = array(
 				'plugin'  => 'maintenance/maintenance.php',
 				'name'    => 'Maintenance',
-				'enabled' => null,
-				'note'    => __( 'Plugin is active; enable state is not readable from options — check its settings page.', 'vibe-ai' ),
+				'enabled' => null === $status ? null : '1' === $status,
 			);
+			if ( null === $status ) {
+				$entry['note'] = __( 'Plugin is active; enable state is not readable from options — check its settings page.', 'vibe-ai' );
+			}
+			$found[] = $entry;
 		}
 
 		return $found;
@@ -980,9 +1010,18 @@ trait WPVibe_CLI_Misc {
 
 
 	private function resolve_user( $ident ) {
-		return is_numeric( $ident )
+		$user = is_numeric( $ident )
 			? get_user_by( 'id', (int) $ident )
 			: ( is_email( $ident ) ? get_user_by( 'email', $ident ) : get_user_by( 'login', $ident ) );
+		return $user && $this->user_in_scope( $user ) ? $user : false;
+	}
+
+	/** Multisite accounts are network-wide but list_users is per site: without network scope only this site's members resolve. */
+	private function user_in_scope( $user ) {
+		if ( $this->has_network_scope() || current_user_can( 'manage_network_users' ) ) {
+			return true;
+		}
+		return is_user_member_of_blog( (int) $user->ID, get_current_blog_id() );
 	}
 
 

@@ -157,7 +157,8 @@ class WPVibe_File_Ops {
 		return new WP_Error( 'no_draft', __( 'No draft theme active. Create one first with create_draft_theme.', 'vibe-ai' ), WPVibe_Error_Contract::data( 'not_found', false, array( 'status' => 400 ) ) );
 		}
 
-		if ( ! WPVibe_Draft_Lock::valid_slug( $draft_slug ) || $draft_slug === get_option( 'stylesheet' ) || is_link( get_theme_root() . '/' . $draft_slug ) ) {
+		// The file routes' containment root: only a draft WPVibe made, never a live theme (security audit 10-20, #5).
+		if ( ! WPVibe_Draft_Lock::valid_draft() ) {
 			return WPVibe_Draft_Lock::conflict();
 		}
 		$dir = get_theme_root() . '/' . $draft_slug;
@@ -226,18 +227,38 @@ class WPVibe_File_Ops {
 			$probe = dirname( $probe );
 		}
 		$real = realpath( $probe );
-		if ( false === $real || ( $real !== $base && strpos( $real, $base . '/' ) !== 0 ) ) {
+		if ( false === $real || ! self::is_within( $real, $base ) ) {
 			return new WP_Error( 'path_traversal', __( 'Resolved path is outside the draft theme.', 'vibe-ai' ), WPVibe_Error_Contract::data( 'security_gate', false, array( 'status' => 403 ) ) );
 		}
 		// The directory walk above cannot see a symlinked file; the file itself must resolve inside too.
 		if ( file_exists( $full_path ) ) {
 			$real_file = realpath( $full_path );
-			if ( false === $real_file || ( $real_file !== $base && strpos( $real_file, $base . '/' ) !== 0 ) ) {
+			if ( false === $real_file || ! self::is_within( $real_file, $base ) ) {
 				return new WP_Error( 'path_traversal', __( 'Resolved path is outside the draft theme.', 'vibe-ai' ), WPVibe_Error_Contract::data( 'security_gate', false, array( 'status' => 403 ) ) );
 			}
 		}
 
 		return $full_path;
+	}
+
+	/**
+	 * Whether a resolved path is $base itself or inside it.
+	 *
+	 * Both sides are normalized first: realpath() returns backslashes on
+	 * Windows, which never match a forward-slash prefix. The trailing slash
+	 * keeps a sibling like draft-evil out of draft.
+	 *
+	 * @param string $path Resolved path.
+	 * @param string $base Resolved base directory.
+	 * @return bool
+	 */
+	public static function is_within( $path, $base ) {
+		if ( ! is_string( $path ) || ! is_string( $base ) || '' === $base ) {
+			return false;
+		}
+		$path = wp_normalize_path( $path );
+		$base = wp_normalize_path( $base );
+		return $path === $base || 0 === strpos( $path, $base . '/' );
 	}
 
 	/**
@@ -661,6 +682,51 @@ class WPVibe_File_Ops {
 		) );
 	}
 
+	/** Glob match for listings: no "/" matches the file name at any depth (as in .gitignore), and "**" spans zero or more folders. */
+	public static function path_matches( $pattern, $path ) {
+		$pattern = ltrim( 0 === strpos( $pattern, './' ) ? substr( $pattern, 2 ) : $pattern, '/' );
+		if ( '/' === substr( $pattern, -1 ) ) {
+			$pattern .= '**';
+		}
+		if ( false === strpos( $pattern, '/' ) ) {
+			return fnmatch( $pattern, basename( $path ), FNM_PATHNAME | FNM_CASEFOLD );
+		}
+		if ( false === strpos( $pattern, '**' ) ) {
+			return fnmatch( $pattern, $path, FNM_PATHNAME | FNM_CASEFOLD );
+		}
+		return 1 === preg_match( self::globstar_regex( $pattern ), $path );
+	}
+
+	/** fnmatch has no "**"; a single "*" here still stops at "/". */
+	private static function globstar_regex( $pattern ) {
+		$re  = '';
+		$len = strlen( $pattern );
+		for ( $i = 0; $i < $len; $i++ ) {
+			$c = $pattern[ $i ];
+			if ( '*' === $c && '*' === ( $pattern[ $i + 1 ] ?? '' ) ) {
+				$i++;
+				if ( '/' === ( $pattern[ $i + 1 ] ?? '' ) ) {
+					$i++;
+					$re .= '(?:.*/)?';
+				} else {
+					$re .= '.*';
+				}
+			} elseif ( '*' === $c ) {
+				$re .= '[^/]*';
+			} elseif ( '?' === $c ) {
+				$re .= '[^/]';
+			} elseif ( '[' === $c && false !== ( $end = strpos( $pattern, ']', $i + 2 ) ) ) {
+				$class = substr( $pattern, $i + 1, $end - $i - 1 );
+				$neg   = '!' === $class[0] || '^' === $class[0];
+				$re   .= '[' . ( $neg ? '^' : '' ) . str_replace( array( '\\', '#' ), array( '\\\\', '\\#' ), $neg ? substr( $class, 1 ) : $class ) . ']';
+				$i     = $end;
+			} else {
+				$re .= preg_quote( $c, '#' );
+			}
+		}
+		return '#^' . $re . '$#i';
+	}
+
 	/**
 	 * List all files in the draft theme, optionally filtered by glob pattern.
 	 *
@@ -693,7 +759,7 @@ class WPVibe_File_Ops {
 			$relative = $iterator->getSubPathName();
 
 			// Apply glob pattern filter if provided.
-			if ( $pattern && ! $item->isDir() && ! fnmatch( $pattern, $relative, FNM_PATHNAME | FNM_CASEFOLD ) ) {
+			if ( $pattern && ! $item->isDir() && ! self::path_matches( $pattern, $relative ) ) {
 				continue;
 			}
 
